@@ -1,0 +1,879 @@
+
+import re
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.entities import (
+    Profile,
+    Company,
+    Founder,
+    ProfileFact,
+    Document,
+)
+from app.services.ai_provider import get_ai_provider, AIProviderError
+
+
+# ============================================================
+# 1. QUESTION PROCESSING
+# ============================================================
+
+STOP_WORDS = {
+    "a", "an", "the", "is", "are", "was", "were",
+    "what", "who", "when", "where", "why", "how",
+    "do", "does", "did", "can", "could", "would",
+    "should", "will", "has", "have", "had",
+    "tell", "me", "about", "please", "give",
+    "us", "your", "our", "their", "its",
+    "of", "in", "on", "at", "to", "for",
+    "and", "or", "with", "from", "by",
+    "describe", "explain", "provide",
+    "company", "founder", "founders",
+    "cofounder", "co-founder",
+}
+
+ALIASES = {
+    "name": {
+        "name", "named", "founder", "identity"
+    },
+    "email": {
+        "email", "mail", "emailaddress"
+    },
+    "phone": {
+        "phone", "mobile", "telephone", "contact"
+    },
+    "location": {
+        "location", "city", "country", "based", "address"
+    },
+    "bio": {
+        "bio", "background", "introduction", "profile",
+        "about", "yourself"
+    },
+    "website": {
+        "website", "url", "domain", "site"
+    },
+    "industry": {
+        "industry", "sector", "domain", "businessarea"
+    },
+    "business_model": {
+        "businessmodel", "revenue", "monetization",
+        "b2b", "b2c", "saas"
+    },
+    "description": {
+        "description", "product", "solution",
+        "problem", "offering", "overview"
+    },
+    "stage": {
+        "stage", "startupstage", "fundingstage",
+        "preseed", "seed", "series"
+    },
+    "role": {
+        "role", "position", "designation", "title"
+    },
+    "experience_years": {
+        "experience", "years", "career", "workexperience"
+    },
+    "education": {
+        "education", "degree", "qualification",
+        "university", "college", "academic"
+    },
+}
+
+
+def tokenize(text: str) -> set[str]:
+    """Convert text into searchable keywords."""
+
+    words = re.findall(r"[a-zA-Z0-9]+", text.lower())
+
+    return {
+        word
+        for word in words
+        if word not in STOP_WORDS and len(word) > 1
+    }
+
+
+def make_evidence(
+    source_type: str,
+    source_id: int,
+    field: str,
+    content: Any,
+) -> dict | None:
+    """Create a consistent evidence record."""
+
+    if content is None:
+        return None
+
+    content_text = str(content).strip()
+
+    if not content_text:
+        return None
+
+    return {
+        "source_type": source_type,
+        "source_id": source_id,
+        "field": field,
+        "content": content_text[:8000],
+    }
+
+
+# ============================================================
+# 2. EVIDENCE DEDUPLICATION
+# ============================================================
+
+def deduplicate_evidence(evidence: list[dict]) -> list[dict]:
+    """
+    Remove duplicate evidence.
+
+    Source type and source ID are included in the key so that
+    separate database records are never accidentally merged.
+    """
+
+    unique = []
+    seen = set()
+
+    for item in evidence:
+        key = (
+            item["source_type"],
+            item["source_id"],
+            item["field"].lower(),
+            item["content"].strip().lower(),
+        )
+
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+
+    return unique
+
+
+# ============================================================
+# 3. COLLECT KNOWLEDGE FROM DATABASE
+# ============================================================
+
+def collect_knowledge(db: Session) -> list[dict]:
+    evidence = []
+
+    # -------------------------
+    # Profiles
+    # -------------------------
+
+    profiles = db.scalars(
+        select(Profile).order_by(Profile.id.desc())
+    ).all()
+
+    for item in profiles:
+        fields = {
+            "name": item.name,
+            "email": item.email,
+            "phone": item.phone,
+            "location": item.location,
+            "bio": item.bio,
+            "linkedin_url": item.linkedin_url,
+            "website_url": item.website_url,
+            "additional_data": item.extra_data,
+        }
+
+        for field, value in fields.items():
+            record = make_evidence(
+                "profile",
+                item.id,
+                field,
+                value,
+            )
+
+            if record:
+                evidence.append(record)
+
+    # -------------------------
+    # Companies
+    # -------------------------
+
+    companies = db.scalars(
+        select(Company).order_by(Company.id.desc())
+    ).all()
+
+    for item in companies:
+        fields = {
+            "name": item.name,
+            "website": item.website,
+            "industry": item.industry,
+            "business_model": item.business_model,
+            "description": item.description,
+            "stage": item.stage,
+            "location": item.location,
+        }
+
+        for field, value in fields.items():
+            record = make_evidence(
+                "company",
+                item.id,
+                field,
+                value,
+            )
+
+            if record:
+                evidence.append(record)
+
+    # -------------------------
+    # Founders
+    # -------------------------
+
+    founders = db.scalars(
+        select(Founder).order_by(Founder.id.desc())
+    ).all()
+
+    for item in founders:
+        fields = {
+            "profile_id": item.profile_id,
+            "role": item.role,
+            "experience_years": item.experience_years,
+            "education": item.education,
+        }
+
+        for field, value in fields.items():
+            record = make_evidence(
+                "founder",
+                item.id,
+                field,
+                value,
+            )
+
+            if record:
+                evidence.append(record)
+
+    # -------------------------
+    # Additional profile facts
+    # -------------------------
+
+    facts = db.scalars(
+        select(ProfileFact).order_by(ProfileFact.id.desc())
+    ).all()
+
+    for item in facts:
+        record = make_evidence(
+            "profile_fact",
+            item.id,
+            item.key,
+            item.value,
+        )
+
+        if record:
+            record["recorded_source"] = item.source
+            record["recorded_confidence"] = item.confidence
+            record["source_document_id"] = item.source_document_id
+
+            evidence.append(record)
+
+    # -------------------------
+    # Uploaded documents
+    # -------------------------
+
+    documents = db.scalars(
+        select(Document).order_by(Document.id.desc())
+    ).all()
+
+    for item in documents:
+        if item.extracted_text:
+            record = make_evidence(
+                "document",
+                item.id,
+                item.filename,
+                item.extracted_text,
+            )
+
+            if record:
+                evidence.append(record)
+
+    return deduplicate_evidence(evidence)
+
+
+# ============================================================
+# 4. FIND RELEVANT EVIDENCE
+# ============================================================
+
+def find_relevant_evidence(
+    question: str,
+    evidence: list[dict],
+) -> list[dict]:
+
+    question_lower = question.lower()
+    question_words = tokenize(question)
+
+    founder_question = bool(
+        re.search(
+            r"\b(founder|founders|co-founder|cofounder)\b",
+            question_lower,
+        )
+    )
+
+    # --------------------------------------------------------
+    # Founder-specific questions
+    # --------------------------------------------------------
+
+    if founder_question:
+
+        founder_records = [
+            item
+            for item in evidence
+            if item["source_type"] == "founder"
+        ]
+
+        linked_profile_ids = {
+            int(item["content"])
+            for item in founder_records
+            if item["field"] == "profile_id"
+            and item["content"].isdigit()
+        }
+
+        name_question = bool(
+            re.search(r"\b(name|who)\b", question_lower)
+        )
+
+        if name_question:
+
+            names = [
+                item
+                for item in evidence
+                if (
+                    item["source_type"] == "profile"
+                    and item["field"] == "name"
+                    and item["source_id"] in linked_profile_ids
+                )
+            ]
+
+            roles = [
+                item
+                for item in founder_records
+                if item["field"] == "role"
+            ]
+
+            return deduplicate_evidence(names + roles)
+
+        # Find the requested founder field.
+
+        requested_fields = set()
+
+        for field, aliases in ALIASES.items():
+            if question_words.intersection(aliases):
+                requested_fields.add(field)
+
+        selected = [
+            item
+            for item in founder_records
+            if item["field"] in requested_fields
+        ]
+
+        # Add the linked founder's name for context.
+
+        if selected:
+            selected.extend(
+                item
+                for item in evidence
+                if (
+                    item["source_type"] == "profile"
+                    and item["field"] == "name"
+                    and item["source_id"] in linked_profile_ids
+                )
+            )
+
+        return deduplicate_evidence(selected)
+
+    # --------------------------------------------------------
+    # General profile/company questions
+    # --------------------------------------------------------
+
+    selected = []
+
+    for item in evidence:
+
+        field = item["field"].lower()
+        content = item["content"]
+        source_type = item["source_type"]
+
+        aliases = ALIASES.get(field, {field})
+
+        alias_match = bool(
+            question_words.intersection(aliases)
+        )
+
+        # Match custom profile facts.
+
+        fact_match = (
+            source_type == "profile_fact"
+            and bool(
+                question_words.intersection(
+                    tokenize(field)
+                )
+            )
+        )
+
+        # Match documents based on overlapping keywords.
+
+        document_words = tokenize(content)
+
+        document_overlap = question_words.intersection(
+            document_words
+        )
+
+        document_match = (
+            source_type == "document"
+            and len(document_overlap) >= 2
+        )
+
+        # Broad personal background questions.
+
+        broad_personal = (
+            source_type == "profile"
+            and field in {"name", "bio"}
+            and any(
+                phrase in question_lower
+                for phrase in (
+                    "about yourself",
+                    "introduce yourself",
+                    "your background",
+                )
+            )
+        )
+
+        if (
+            alias_match
+            or fact_match
+            or document_match
+            or broad_personal
+        ):
+            selected.append(item)
+
+    return deduplicate_evidence(selected)
+
+
+# ============================================================
+# 5. CHECK WHETHER INFORMATION IS AVAILABLE
+# ============================================================
+
+def needs_information(
+    question: str,
+    relevant_evidence: list[dict],
+) -> list[str]:
+
+    if relevant_evidence:
+        return []
+
+    return [
+        "The available profile, founder, company, facts, and "
+        "uploaded documents do not contain enough relevant "
+        "information to answer this question."
+    ]
+
+
+# ============================================================
+# 6. DETECT REASONING-STYLE MODEL OUTPUT
+# ============================================================
+
+def looks_like_reasoning(answer: str) -> bool:
+
+    text = answer.lower().strip()
+
+    reasoning_markers = [
+        "<think>",
+        "</think>",
+        "let me think",
+        "let's think",
+        "we need to",
+        "the question asks",
+        "we should answer",
+        "based on the prompt",
+        "i need to determine",
+        "first, let's",
+        "step 1:",
+        "reasoning:",
+        "analysis:",
+    ]
+
+    return any(
+        marker in text
+        for marker in reasoning_markers
+    )
+
+
+# ============================================================
+# 7. DETECT MISSING INFORMATION IN MODEL OUTPUT
+# ============================================================
+
+def contains_missing_information(answer: str) -> bool:
+
+    text = answer.lower()
+
+    missing_markers = [
+        "not provided",
+        "not available",
+        "not specified",
+        "insufficient information",
+        "information is missing",
+        "cannot determine",
+        "can't determine",
+        "unknown",
+        "not mentioned",
+        "no information",
+    ]
+
+    return any(
+        marker in text
+        for marker in missing_markers
+    )
+
+
+# ============================================================
+# 8. FORMAT EVIDENCE FOR API RESPONSE
+# ============================================================
+
+def public_evidence(evidence: list[dict]) -> list[dict]:
+
+    return [
+        {
+            "source_type": item["source_type"],
+            "source_id": item["source_id"],
+            "field": item["field"],
+        }
+        for item in evidence
+    ]
+
+
+# ============================================================
+# 9. MAIN APPLICATION ANSWER GENERATOR
+# ============================================================
+
+async def generate_application_answer(
+    question: str,
+    db: Session,
+    max_length: int = 1000,
+) -> dict:
+
+    evidence = collect_knowledge(db)
+
+    # --------------------------------------------------------
+    # No knowledge available
+    # --------------------------------------------------------
+
+    if not evidence:
+        return {
+            "question": question,
+            "answer": "",
+            "status": "needs_information",
+            "confidence": "low",
+            "evidence": [],
+            "missing_information": [
+                "No founder, company, profile facts, or "
+                "document information has been added yet."
+            ],
+            "provider": None,
+            "model": None,
+        }
+
+    # --------------------------------------------------------
+    # Retrieve relevant evidence
+    # --------------------------------------------------------
+
+    relevant_evidence = find_relevant_evidence(
+        question,
+        evidence,
+    )
+
+   
+    # --------------------------------------------------------
+    # Direct founder database lookup
+    # No AI call required for structured founder information
+    # --------------------------------------------------------
+
+    question_lower = question.lower()
+
+    is_founder_question = bool(
+        re.search(
+            r"\b(founder|founders|co-founder|cofounder)\b",
+            question_lower,
+        )
+    )
+
+    if is_founder_question:
+
+        # Find founder records and their linked profiles.
+        founder_records = [
+            item for item in evidence
+            if item["source_type"] == "founder"
+        ]
+
+        linked_profile_ids = {
+            int(item["content"])
+            for item in founder_records
+            if (
+                item["field"] == "profile_id"
+                and item["content"].isdigit()
+            )
+        }
+
+        # Identify which founder information was requested.
+        requested_field = None
+
+        if re.search(r"\b(name|who)\b", question_lower):
+            requested_field = "name"
+
+        elif re.search(
+            r"\b(education|educational|degree|qualification|academic|university|college)\b",
+            question_lower,
+        ):
+            requested_field = "education"
+
+        elif re.search(
+            r"\b(experience|experienced|years|career)\b",
+            question_lower,
+        ):
+            requested_field = "experience_years"
+
+        elif re.search(
+            r"\b(role|position|designation|title)\b",
+            question_lower,
+        ):
+            requested_field = "role"
+
+        if requested_field:
+
+            if requested_field == "name":
+
+                direct_records = [
+                    item for item in evidence
+                    if (
+                        item["source_type"] == "profile"
+                        and item["field"] == "name"
+                        and item["source_id"] in linked_profile_ids
+                    )
+                ]
+
+            else:
+
+                direct_records = [
+                    item for item in founder_records
+                    if item["field"] == requested_field
+                ]
+
+            # Remove duplicate values while preserving order.
+            unique_values = list(dict.fromkeys(
+                item["content"].strip()
+                for item in direct_records
+                if item["content"].strip()
+            ))
+
+            if unique_values:
+
+                if requested_field == "experience_years":
+                    answer = ", ".join(
+                        f"{value} years"
+                        for value in unique_values
+                    )
+                else:
+                    answer = ", ".join(unique_values)
+
+                if len(answer) <= max_length:
+                    return {
+                        "question": question,
+                        "answer": answer,
+                        "status": "generated",
+                        "confidence": "high",
+                        "evidence": public_evidence(
+                            direct_records
+                        ),
+                        "missing_information": [],
+                        "provider": "database",
+                        "model": None,
+                    }
+
+            # The requested field was not found.
+            return {
+                "question": question,
+                "answer": "",
+                "status": "needs_information",
+                "confidence": "low",
+                "evidence": public_evidence(
+                    direct_records
+                ),
+                "missing_information": [
+                    f"Founder {requested_field.replace('_', ' ')} "
+                    "information is not available in the database."
+                ],
+                "provider": None,
+                "model": None,
+            }
+
+    # --------------------------------------------------------
+    # No relevant evidence
+    # --------------------------------------------------------
+
+    if not relevant_evidence:
+        return {
+            "question": question,
+            "answer": "",
+            "status": "needs_information",
+            "confidence": "low",
+            "evidence": [],
+            "missing_information": needs_information(
+                question,
+                relevant_evidence,
+            ),
+            "provider": None,
+            "model": None,
+        }
+
+    # --------------------------------------------------------
+    # Prepare evidence for AI
+    # --------------------------------------------------------
+
+    evidence_text = "\n\n".join(
+        (
+            f"Source: {item['source_type']} "
+            f"#{item['source_id']}\n"
+            f"Field: {item['field']}\n"
+            f"Content: {item['content']}"
+        )
+        for item in relevant_evidence
+    )
+
+    # --------------------------------------------------------
+    # Build provider-independent prompt
+    # --------------------------------------------------------
+
+    prompt = f"""
+You are generating an answer for an online application form.
+
+APPLICATION QUESTION:
+{question}
+
+MAXIMUM ANSWER LENGTH:
+{max_length} characters.
+
+AVAILABLE VERIFIED KNOWLEDGE:
+{evidence_text}
+
+STRICT INSTRUCTIONS:
+
+1. Answer using only the supplied verified knowledge.
+2. Never invent names, numbers, dates, achievements,
+   customers, revenue, funding, experience, or qualifications.
+3. Do not assume missing information.
+4. Do not treat missing information as zero.
+5. If the evidence is insufficient, clearly state that
+   the information is unavailable.
+6. Write a concise, professional application answer.
+7. Do not include internal reasoning or explanations.
+8. Return only the final answer.
+9. Keep the answer within {max_length} characters.
+"""
+
+    # --------------------------------------------------------
+    # Call configured AI provider
+    # --------------------------------------------------------
+
+    provider = get_ai_provider()
+
+    try:
+        answer = await provider.generate(prompt)
+
+    except AIProviderError:
+        raise
+
+    except Exception as exc:
+        raise AIProviderError(
+            f"AI generation failed: {str(exc)}"
+        ) from exc
+
+    answer = answer.strip()
+
+    # --------------------------------------------------------
+    # Reject empty or reasoning-style responses
+    # --------------------------------------------------------
+
+    if not answer:
+        return {
+            "question": question,
+            "answer": "",
+            "status": "needs_information",
+            "confidence": "low",
+            "evidence": public_evidence(
+                relevant_evidence
+            ),
+            "missing_information": [
+                "The AI provider returned an empty answer."
+            ],
+            "provider": provider.__class__.__name__.replace(
+                "Provider", ""
+            ).lower(),
+            "model": getattr(provider, "model", "unknown"),
+        }
+
+    if looks_like_reasoning(answer):
+        return {
+            "question": question,
+            "answer": "",
+            "status": "needs_information",
+            "confidence": "low",
+            "evidence": public_evidence(
+                relevant_evidence
+            ),
+            "missing_information": [
+                "The AI returned reasoning-style text instead "
+                "of a final answer. Please retry or review "
+                "the model output."
+            ],
+            "provider": provider.__class__.__name__.replace(
+                "Provider", ""
+            ).lower(),
+            "model": getattr(provider, "model", "unknown"),
+        }
+
+    # --------------------------------------------------------
+    # Detect answers that indicate missing information
+    # --------------------------------------------------------
+
+    if contains_missing_information(answer):
+        return {
+            "question": question,
+            "answer": "",
+            "status": "needs_information",
+            "confidence": "low",
+            "evidence": public_evidence(
+                relevant_evidence
+            ),
+            "missing_information": [
+                answer
+            ],
+            "provider": provider.__class__.__name__.replace(
+                "Provider", ""
+            ).lower(),
+            "model": getattr(provider, "model", "unknown"),
+        }
+
+    # --------------------------------------------------------
+    # Enforce character limit
+    # --------------------------------------------------------
+
+    if len(answer) > max_length:
+        answer = answer[:max_length].rsplit(
+            " ", 1
+        )[0].rstrip()
+
+    # --------------------------------------------------------
+    # Return final response
+    # --------------------------------------------------------
+
+    return {
+        "question": question,
+        "answer": answer,
+        "status": "generated",
+        "confidence": "medium",
+        "evidence": public_evidence(
+            relevant_evidence
+        ),
+        "missing_information": [],
+        "provider": provider.__class__.__name__.replace(
+            "Provider", ""
+        ).lower(),
+        "model": getattr(provider, "model", "unknown"),
+    }

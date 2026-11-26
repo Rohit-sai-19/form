@@ -1,0 +1,919 @@
+﻿========== PROJECT FILE INVENTORY ==========
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\__init__.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\core\config.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\core\database.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\core\__init__.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\models\entities.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\models\evidence.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\models\__init__.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\answer_generator.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\answer_validator.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\conflict_detector.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_interpreter.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\knowledge_retriever.backup.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\knowledge_retriever.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\pipeline.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\question_analyzer.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\__init__.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\ai_generation.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\ai_provider.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\evidence_service.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\extraction.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\__init__.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\main.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\schemas.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\__init__.py
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\app\layout.tsx
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\app\page.tsx
+C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\next-env.d.ts
+
+========== BROWSER / REVIEW IMPLEMENTATION ==========
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 4
+from uuid import uuid4
+
+from app.services.application_ai.form_interpreter import (
+    interpret_form,
+)
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 8
+)
+
+from app.services.application_ai.form_knowledge_lookup import (
+    lookup_form_knowledge,
+)
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 68
+)
+
+from app.services.ai_generation import generate_application_answer
+
+from app.services.evidence_service import (
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 242
+        filename=filename,
+        stored_filename=stored,
+        content_type=file.content_type or "application/octet-stream",
+        size_bytes=len(content),
+        extracted_text=extracted,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 335
+):
+    try:
+        result = await generate_application_answer(
+            question=payload.question,
+            db=db,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 504
+    response_model=FormDetectResponse,
+)
+def detect_application_form(
+    payload: FormDetectRequest,
+):
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 526
+# Form Knowledge Lookup
+# ---------------------------------------------------------
+@router.post("/forms/lookup")
+def lookup_application_form(
+    payload: FormLookupRequest,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 527
+# ---------------------------------------------------------
+@router.post("/forms/lookup")
+def lookup_application_form(
+    payload: FormLookupRequest,
+    db: Session = Depends(get_db),
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 539
+    results = []
+
+    application_entities = None
+    application_selection = None
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 540
+
+    application_entities = None
+    application_selection = None
+
+    for detected_form in payload.forms:
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 554
+        )
+
+        if application_entities is None:
+            application_entities = lookup["available_entities"]
+            application_selection = lookup["selected_entities"]
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 555
+
+        if application_entities is None:
+            application_entities = lookup["available_entities"]
+            application_selection = lookup["selected_entities"]
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 556
+        if application_entities is None:
+            application_entities = lookup["available_entities"]
+            application_selection = lookup["selected_entities"]
+
+        results.append({
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 568
+        "page_title": payload.page_title,
+        "form_count": len(results),
+        "available_entities": application_entities,
+        "selected_entities": application_selection,
+        "forms": results,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 569
+        "form_count": len(results),
+        "available_entities": application_entities,
+        "selected_entities": application_selection,
+        "forms": results,
+    }
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 579
+
+@router.post(
+    "/forms/approve-candidate",
+    response_model=EvidenceOut,
+)
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 640
+        raise HTTPException(404, "Candidate source record not found.")
+
+    # Confirm the source belongs to the selected application entity.
+    if payload.application_entity_type == "company":
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 641
+
+    # Confirm the source belongs to the selected application entity.
+    if payload.application_entity_type == "company":
+
+        if payload.source_type != "company":
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 649
+            )
+
+        if payload.source_id != payload.application_entity_id:
+            raise HTTPException(
+                400,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 656
+
+        evidence_entity_type = "company"
+        evidence_entity_id = payload.application_entity_id
+
+    else:
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 661
+        if payload.source_type == "profile":
+
+            if payload.source_id != payload.application_entity_id:
+                raise HTTPException(
+                    400,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 672
+        elif payload.source_type == "founder":
+
+            if source_record.profile_id != payload.application_entity_id:
+                raise HTTPException(
+                    400,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 741
+                actor_type="USER",
+                actor_id=payload.actor_id,
+                notes="Approved during application form review.",
+            )
+        except EvidenceError as exc:
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 760
+            actor_type="USER",
+            actor_id=payload.actor_id,
+            notes="Approved during application form review.",
+        )
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+LINE: 770
+            actor_type="USER",
+            actor_id=payload.actor_id,
+            notes="User approved candidate for application use.",
+        )
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\core\config.py
+LINE: 7
+
+class Settings(BaseSettings):
+    app_name: str = "Universal Application Agent"
+    environment: str = "development"
+    api_v1_prefix: str = "/api/v1"
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\answer_generator.py
+LINE: 6
+
+from app.services.ai_provider import get_ai_provider, AIProviderError
+from app.services.application_ai.question_analyzer import build_answer_prompt
+
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\answer_generator.py
+LINE: 20
+def _extract_json(raw: str) -> dict:
+    """
+    Extract a valid application-answer JSON object.
+    Never return or expose model reasoning.
+    """
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\answer_generator.py
+LINE: 82
+
+    raise ValueError(
+        "No valid application-answer JSON object was found in the model response."
+    )
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\answer_validator.py
+LINE: 167
+            "needs_information",
+            [
+                "The generated answer could not be matched to its supporting evidence. Please review the answer and stored knowledge."
+            ],
+            [],
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\conflict_detector.py
+LINE: 6
+from typing import Any
+
+from app.services.application_ai.knowledge_retriever import canonical_field
+from app.services.application_ai.question_analyzer import analyze_question
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\conflict_detector.py
+LINE: 7
+
+from app.services.application_ai.knowledge_retriever import canonical_field
+from app.services.application_ai.question_analyzer import analyze_question
+
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\conflict_detector.py
+LINE: 14
+    "USER_CONFIRMED": 3,
+    "UNVERIFIED": 2,
+    "PENDING_REVIEW": 1,
+    "UNASSESSED": 1,
+}
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\conflict_detector.py
+LINE: 186
+
+    Different values at the same highest verification priority
+    require review. Lower-priority disagreements are warnings,
+    not blocking conflicts.
+    """
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\conflict_detector.py
+LINE: 230
+
+
+def detect_review_warnings(
+    records: list[dict],
+    question: str,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\conflict_detector.py
+LINE: 279
+            "entity_key": entity_key,
+            "field": field,
+            "severity": "review",
+            "preferred_priority": highest_priority,
+            "values": _summarize_values(items),
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\conflict_detector.py
+LINE: 307
+            + "; ".join(descriptions)
+            + ". Multiple values have the same highest verification "
+            "priority. Please review and resolve this information."
+        )
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\conflict_detector.py
+LINE: 313
+
+
+def describe_review_warnings(
+    warnings: list[dict],
+) -> list[str]:
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\conflict_detector.py
+LINE: 335
+            + "; ".join(descriptions)
+            + ". The higher-priority value can be used, "
+            "but the lower-priority information should be reviewed."
+        )
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_interpreter.py
+LINE: 412
+            and field.get("options")
+        ):
+            review_status = "needs_selection_review"
+
+        elif not mapping["matched"]:
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_interpreter.py
+LINE: 415
+
+        elif not mapping["matched"]:
+            review_status = "manual_review"
+
+        elif mapping["canonical_field"] == "name" and not mapping["scope"]:
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_interpreter.py
+LINE: 418
+
+        elif mapping["canonical_field"] == "name" and not mapping["scope"]:
+            review_status = "manual_review"
+
+        else:
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_interpreter.py
+LINE: 421
+
+        else:
+            review_status = "ready_for_knowledge_lookup"
+
+        interpreted_fields.append({
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_interpreter.py
+LINE: 433
+            "interpreted_question": question,
+            "options": field.get("options", []),
+            "review_status": review_status,
+        })
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 6
+from app.models.entities import Founder, Profile, Company
+
+from app.services.application_ai.knowledge_retriever import (
+    collect_knowledge,
+    tokenize,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 185
+        "verification_status": item.get("verification_status"),
+        "provenance_type": item.get("provenance_type"),
+        "requires_review": True,
+    }
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 326
+
+
+def _select_application_entity(
+    scope: str,
+    selected_founder_id: int | None,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 333
+):
+    """
+    Resolve the one application-level entity for this scope.
+
+    When only one entity exists, it can be used as the lookup
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 376
+) -> dict:
+    """
+    Find stored knowledge for every interpreted application field.
+
+    Entity selection is application-level:
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 378
+    Find stored knowledge for every interpreted application field.
+
+    Entity selection is application-level:
+    - One selected founder is used for all founder fields.
+    - One selected company is used for all company fields.
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 383
+
+    This function does not approve candidates, generate answers,
+    fill fields, select options, or submit applications.
+    """
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 404
+
+    selected_founder, founder_selection_status = (
+        _select_application_entity(
+            "founder",
+            selected_founder_id,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 413
+
+    selected_company, company_selection_status = (
+        _select_application_entity(
+            "company",
+            selected_founder_id,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 465
+            results.append({
+                **base_result,
+                "status": "manual_review",
+                "message": (
+                    "The field could not be safely mapped "
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 524
+                "status": "entity_selection_invalid",
+                "message": (
+                    "The selected application entity does not exist "
+                    "or is not registered as the required entity type."
+                ),
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 536
+                "message": (
+                    f"Multiple {scope} records are available. "
+                    f"Select the {scope} for this application "
+                    "before reviewing its field information."
+                ),
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 537
+                    f"Multiple {scope} records are available. "
+                    f"Select the {scope} for this application "
+                    "before reviewing its field information."
+                ),
+            })
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 544
+        if selected_entity is None:
+            if supplementary:
+                status = "supplementary_review"
+                message = (
+                    "Potentially relevant information was found, "
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 604
+
+        if conflict:
+            status = "conflict_review"
+            message = (
+                "Multiple different values were found "
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 612
+
+        elif matched_records:
+            status = "candidate_found_needs_review"
+            message = (
+                "Matching information was found for the "
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 615
+            message = (
+                "Matching information was found for the "
+                "selected application entity. Review its "
+                "source and value before using it."
+            )
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 620
+
+        elif supplementary:
+            status = "supplementary_review"
+            message = (
+                "No directly associated value was found for "
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 624
+                "No directly associated value was found for "
+                "the selected entity. Potentially relevant "
+                "unassociated information requires manual review."
+            )
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+LINE: 631
+            message = (
+                "No matching information was found for the "
+                "selected application entity. The system will "
+                "not use another entity's information."
+            )
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\knowledge_retriever.py
+LINE: 18
+from app.models.evidence import EvidenceRecord
+
+from app.services.application_ai.question_analyzer import analyze_question
+
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\knowledge_retriever.py
+LINE: 585
+            score += 20.0
+
+        elif verification_status == "PENDING_REVIEW":
+            score += 1.0
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\pipeline.py
+LINE: 9
+from app.services.ai_provider import AIProviderError, get_ai_provider
+
+from app.services.application_ai.knowledge_retriever import (
+    collect_knowledge,
+    retrieve_relevant_evidence,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\pipeline.py
+LINE: 15
+)
+
+from app.services.application_ai.conflict_detector import (
+    detect_conflicts,
+    describe_conflicts,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\pipeline.py
+LINE: 20
+)
+
+from app.services.application_ai.answer_generator import (
+    generate_structured_answer,
+    AIResponseFormatError,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\pipeline.py
+LINE: 25
+)
+
+from app.services.application_ai.answer_validator import (
+    validate_model_answer,
+)
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\pipeline.py
+LINE: 33
+
+
+async def run_application_ai_pipeline(
+    question: str,
+    db: Session,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\pipeline.py
+LINE: 92
+
+        logger.warning(
+            "Application AI stopped due to conflicting information. "
+            "Conflicts=%d; elapsed=%.2fs",
+            len(conflicts),
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\pipeline.py
+LINE: 166
+
+        missing = [
+            "The AI model did not return a valid structured answer. Please retry or review the model response format."
+        ]
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\pipeline.py
+LINE: 173
+    except (ValueError, TypeError) as exc:
+        logger.warning(
+            "Application AI validation failed: %s",
+            str(exc),
+        )
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\pipeline.py
+LINE: 181
+
+        missing = [
+            "The AI response could not be validated. Please retry or review the model configuration."
+        ]
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\pipeline.py
+LINE: 193
+
+    logger.info(
+        "Application AI completed in %.2fs; "
+        "records=%d; retrieved=%d; status=%s; provider=%s; model=%s",
+        elapsed,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\question_analyzer.py
+LINE: 105
+    """
+    Deterministically identify the likely entity scope
+    and information fields requested by an application question.
+    """
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\question_analyzer.py
+LINE: 171
+    )
+
+    return f"""You prepare factual answers for online application forms.
+
+QUESTION:
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\question_analyzer.py
+LINE: 195
+- If the evidence is insufficient, return an empty answer and explain what is missing.
+- Do not treat missing values as zero.
+- Write a concise, professional answer suitable for an application form.
+- Return valid JSON only. Do not include Markdown fences, commentary, or reasoning.
+- used_evidence must contain only the numeric indexes of evidence actually used.
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\ai_generation.py
+LINE: 3
+from sqlalchemy.orm import Session
+
+from app.services.application_ai.pipeline import run_application_ai_pipeline
+
+async def generate_application_answer(
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\ai_generation.py
+LINE: 5
+from app.services.application_ai.pipeline import run_application_ai_pipeline
+
+async def generate_application_answer(
+    question: str,
+    db: Session,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\ai_generation.py
+LINE: 11
+) -> dict:
+    """Backward-compatible entry point used by the existing API route."""
+    return await run_application_ai_pipeline(
+        question=question,
+        db=db,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\ai_provider.py
+LINE: 38
+                    "role": "system",
+                    "content": (
+                        "You are an assistant for completing application forms. "
+                        "Use only the supplied knowledge. Never invent facts. "
+                        "If information is unavailable, say so clearly. "
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\evidence_service.py
+LINE: 34
+VERIFICATION_STATUSES = {
+    "UNVERIFIED",
+    "PENDING_REVIEW",
+    "USER_CONFIRMED",
+    "REJECTED",
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\evidence_service.py
+LINE: 68
+ALLOWED_TRANSITIONS = {
+    "UNVERIFIED": {
+        "PENDING_REVIEW",
+        "USER_CONFIRMED",
+        "REJECTED",
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\evidence_service.py
+LINE: 72
+        "REJECTED",
+    },
+    "PENDING_REVIEW": {
+        "UNVERIFIED",
+        "USER_CONFIRMED",
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\evidence_service.py
+LINE: 78
+    },
+    "USER_CONFIRMED": {
+        "PENDING_REVIEW",
+        "REJECTED",
+    },
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+LINE: 7
+from urllib.parse import urlparse
+
+from playwright.sync_api import (
+    sync_playwright,
+    Error as PlaywrightError,
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+LINE: 8
+
+from playwright.sync_api import (
+    sync_playwright,
+    Error as PlaywrightError,
+)
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+LINE: 9
+from playwright.sync_api import (
+    sync_playwright,
+    Error as PlaywrightError,
+)
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+LINE: 360
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+LINE: 361
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+
+            try:
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+LINE: 364
+
+            try:
+                context = browser.new_context(
+                    accept_downloads=False
+                )
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+LINE: 433
+
+            finally:
+                browser.close()
+
+    except (FormDetectionError, UnsafeURLError):
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+LINE: 438
+        raise
+
+    except PlaywrightError as exc:
+        logger.exception("Playwright form detection error")
+        raise FormDetectionError(
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+LINE: 439
+
+    except PlaywrightError as exc:
+        logger.exception("Playwright form detection error")
+        raise FormDetectionError(
+            f"Playwright error: {type(exc).__name__}: {str(exc)[:300]}"
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+LINE: 441
+        logger.exception("Playwright form detection error")
+        raise FormDetectionError(
+            f"Playwright error: {type(exc).__name__}: {str(exc)[:300]}"
+        ) from exc
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\schemas.py
+LINE: 146
+EvidenceVerificationStatus = Literal[
+    "UNVERIFIED",
+    "PENDING_REVIEW",
+    "USER_CONFIRMED",
+    "REJECTED",
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\schemas.py
+LINE: 170
+    new_status: Literal[
+        "UNVERIFIED",
+        "PENDING_REVIEW",
+        "USER_CONFIRMED",
+        "REJECTED",
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\schemas.py
+LINE: 280
+class FormLookupRequest(FormDetectResponse):
+    """
+    Form detection result plus application-level entity selections.
+
+    selected_founder_id refers to Profile.id, not Founder.id.
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\schemas.py
+LINE: 290
+
+class CandidateApprovalRequest(BaseModel):
+    application_entity_type: Literal["founder", "company"]
+    application_entity_id: int = Field(gt=0)
+
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\schemas.py
+LINE: 291
+class CandidateApprovalRequest(BaseModel):
+    application_entity_type: Literal["founder", "company"]
+    application_entity_id: int = Field(gt=0)
+
+    canonical_field: str = Field(min_length=1, max_length=200)
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\app\layout.tsx
+LINE: 3
+import type { Metadata } from "next";
+import "./globals.css";
+export const metadata: Metadata = { title: "Universal Application Agent", description: "Founder and company knowledge workspace" };
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return <html lang="en"><body>{children}</body></html>;
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\app\page.tsx
+LINE: 21
+ async function refresh(){try{const [p,c,d,f,s]=await Promise.all([request("/profiles"),request("/companies"),request("/documents"),request("/profile-facts"),request("/knowledge/summary")]);setProfiles(p);setCompanies(c);setDocs(d);setFacts(f);setSummary(s);}catch(e){setMessage(e instanceof Error?e.message:"Could not load API data");}}
+ useEffect(()=>{refresh();},[]);
+ async function submitProfile(e:React.FormEvent){e.preventDefault();setBusy(true);setMessage("");try{await request("/profiles",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(profile)});setProfile({name:"",email:"",phone:"",location:"",bio:"",linkedin_url:""});setMessage("Founder profile saved.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Could not save profile");}finally{setBusy(false);}}
+ async function submitCompany(e:React.FormEvent){e.preventDefault();setBusy(true);setMessage("");try{await request("/companies",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(company)});setCompany({name:"",website:"",industry:"",stage:"",description:""});setMessage("Company profile saved.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Could not save company");}finally{setBusy(false);}}
+ async function upload(e:React.FormEvent){e.preventDefault();if(!file)return;setBusy(true);setMessage("");try{const fd=new FormData();fd.append("file",file);await request("/documents",{method:"POST",body:fd});setFile(null);setMessage("Document uploaded and text extraction completed where supported.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Upload failed");}finally{setBusy(false);}}
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\app\page.tsx
+LINE: 22
+ useEffect(()=>{refresh();},[]);
+ async function submitProfile(e:React.FormEvent){e.preventDefault();setBusy(true);setMessage("");try{await request("/profiles",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(profile)});setProfile({name:"",email:"",phone:"",location:"",bio:"",linkedin_url:""});setMessage("Founder profile saved.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Could not save profile");}finally{setBusy(false);}}
+ async function submitCompany(e:React.FormEvent){e.preventDefault();setBusy(true);setMessage("");try{await request("/companies",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(company)});setCompany({name:"",website:"",industry:"",stage:"",description:""});setMessage("Company profile saved.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Could not save company");}finally{setBusy(false);}}
+ async function upload(e:React.FormEvent){e.preventDefault();if(!file)return;setBusy(true);setMessage("");try{const fd=new FormData();fd.append("file",file);await request("/documents",{method:"POST",body:fd});setFile(null);setMessage("Document uploaded and text extraction completed where supported.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Upload failed");}finally{setBusy(false);}}
+ async function submitFact(e:React.FormEvent){e.preventDefault();setBusy(true);setMessage("");try{await request("/profile-facts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...fact,source:"USER_ENTERED",confidence:1})});setFact({key:"",value:""});setMessage("Knowledge fact saved.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Could not save fact");}finally{setBusy(false);}}
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\app\page.tsx
+LINE: 24
+ async function submitCompany(e:React.FormEvent){e.preventDefault();setBusy(true);setMessage("");try{await request("/companies",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(company)});setCompany({name:"",website:"",industry:"",stage:"",description:""});setMessage("Company profile saved.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Could not save company");}finally{setBusy(false);}}
+ async function upload(e:React.FormEvent){e.preventDefault();if(!file)return;setBusy(true);setMessage("");try{const fd=new FormData();fd.append("file",file);await request("/documents",{method:"POST",body:fd});setFile(null);setMessage("Document uploaded and text extraction completed where supported.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Upload failed");}finally{setBusy(false);}}
+ async function submitFact(e:React.FormEvent){e.preventDefault();setBusy(true);setMessage("");try{await request("/profile-facts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...fact,source:"USER_ENTERED",confidence:1})});setFact({key:"",value:""});setMessage("Knowledge fact saved.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Could not save fact");}finally{setBusy(false);}}
+ async function deleteDoc(id:number){if(!confirm("Delete this document and its extracted text?"))return;try{await request(`/documents/${id}`,{method:"DELETE"});setMessage("Document deleted.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Delete failed");}}
+ return <main className="shell">
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\app\page.tsx
+LINE: 27
+ async function deleteDoc(id:number){if(!confirm("Delete this document and its extracted text?"))return;try{await request(`/documents/${id}`,{method:"DELETE"});setMessage("Document deleted.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Delete failed");}}
+ return <main className="shell">
+  <header className="top"><div><div className="small muted">UNIVERSAL APPLICATION AGENT / PHASE 2</div><h1>Founder Knowledge Workspace</h1><div className="muted">Keep verified founder, company and document information in one place.</div></div><div className="row"><span className="pill">Local development</span><a href="http://127.0.0.1:8000/docs" target="_blank">API docs ↗</a></div></header>
+  {message&&<div className={`notice ${/error|failed|not found|exceeds|unsupported/i.test(message)?"error":""}`}>{message}</div>}
+  <section className="stats">
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\app\page.tsx
+LINE: 33
+  </section>
+  <section className="grid">
+   <div className="card"><h2>Founder profile</h2><p className="muted small">Personal and professional details used to answer application questions.</p><form onSubmit={submitProfile}>
+    <div className="field"><label>Full name *</label><input required value={profile.name} onChange={e=>setProfile({...profile,name:e.target.value})}/></div>
+    <div className="field"><label>Email</label><input type="email" value={profile.email} onChange={e=>setProfile({...profile,email:e.target.value})}/></div>
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\app\page.tsx
+LINE: 43
+    <h2 style={{marginTop:22}}>Saved founders</h2>{profiles.length?profiles.map(p=><div className="item" key={p.id}><b>{p.name}</b><div className="muted small">{p.email||"No email"} · {p.location||"Location not set"}</div></div>):<div className="empty">No profiles saved yet.</div>}
+   </div>
+   <div className="card"><h2>Company profile</h2><p className="muted small">Business details for accelerator, VC, grant and other applications.</p><form onSubmit={submitCompany}>
+    <div className="field"><label>Company name *</label><input required value={company.name} onChange={e=>setCompany({...company,name:e.target.value})}/></div>
+    <div className="field"><label>Website</label><input value={company.website} onChange={e=>setCompany({...company,website:e.target.value})}/></div>
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\app\page.tsx
+LINE: 64
+   </div>
+  </section>
+  <p className="muted small" style={{marginTop:22}}>Phase 2 stores structured information and extracts document text. It does not submit applications or generate AI answers yet.</p>
+ </main>;
+}
+
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\next-env.d.ts
+LINE: 5
+
+// NOTE: This file should not be edited
+// see https://nextjs.org/docs/app/building-your-application/configuring/typescript for more information.

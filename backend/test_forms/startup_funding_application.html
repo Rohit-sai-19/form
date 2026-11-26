@@ -1,0 +1,57 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Startup Funding Application</title>
+</head>
+<body>
+    <h1>Startup Funding Application</h1>
+
+    <form action="https://example.com/submit" method="post">
+
+        <h2>Founder Information</h2>
+
+        <label for="founder_name">Founder Full Name</label>
+        <input type="text" id="founder_name" name="founder_name" required>
+
+        <label for="founder_email">Founder Email Address</label>
+        <input type="email" id="founder_email" name="founder_email" required>
+
+        <label for="founder_phone">Founder Phone Number</label>
+        <input type="tel" id="founder_phone" name="founder_phone">
+
+        <label for="founder_linkedin">Founder LinkedIn Profile</label>
+        <input type="url" id="founder_linkedin" name="founder_linkedin">
+
+        <h2>Company Information</h2>
+
+        <label for="company_name">Company Name</label>
+        <input type="text" id="company_name" name="company_name" required>
+
+        <label for="company_industry">Company Industry</label>
+        <input type="text" id="company_industry" name="company_industry">
+
+        <label for="company_website">Company Website</label>
+        <input type="url" id="company_website" name="company_website">
+
+        <label for="business_model">Business Model</label>
+        <select id="business_model" name="business_model">
+            <option value="">Select business model</option>
+            <option value="B2B SaaS">B2B SaaS</option>
+            <option value="B2C">B2C</option>
+            <option value="Marketplace">Marketplace</option>
+        </select>
+
+        <label for="company_stage">Company Stage</label>
+        <select id="company_stage" name="company_stage">
+            <option value="">Select stage</option>
+            <option value="Pre-seed">Pre-seed</option>
+            <option value="Seed">Seed</option>
+            <option value="Series A">Series A</option>
+        </select>
+
+        <button type="submit">Submit Application</button>
+
+    </form>
+</body>
+</html>

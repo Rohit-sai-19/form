@@ -1,0 +1,110 @@
+
+import re
+from collections import defaultdict
+from typing import Any
+
+from app.services.application_ai.knowledge_retriever import canonical_field
+from app.services.application_ai.question_analyzer import analyze_question
+
+
+def normalize_value(value: Any, field: str) -> str:
+    text = str(value or "").strip().casefold()
+
+    if field == "experience_years":
+        match = re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*(?:years?|yrs?)?\s*", text)
+        if match:
+            try:
+                return f"number:{float(match.group(1)):g}"
+            except ValueError:
+                pass
+
+    text = re.sub(r"[^\w\s]", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def detect_conflicts(records: list[dict], question: str) -> list[dict]:
+    analysis = analyze_question(question)
+
+    requested_fields = set(analysis.get("requested_fields", []))
+    scope = analysis.get("scope")
+
+    if not requested_fields:
+        return []
+
+    grouped = defaultdict(list)
+
+    for item in records:
+        source_type = item.get("source_type")
+        entity_key = item.get("entity_key")
+
+        # Only compare records explicitly linked to the same entity.
+        if not entity_key:
+            continue
+
+        if scope == "founder" and source_type != "founder":
+            continue
+        if scope == "company" and source_type != "company":
+            continue
+        if scope == "profile" and source_type != "profile":
+            continue
+
+        field = canonical_field(str(item.get("field", "")))
+
+        if field not in requested_fields:
+            continue
+
+        grouped[(entity_key, field)].append(item)
+
+    conflicts = []
+
+    for (entity_key, field), items in grouped.items():
+        distinct_values = {}
+
+        for item in items:
+            normalized = normalize_value(item.get("content"), field)
+
+            if normalized:
+                distinct_values.setdefault(normalized, []).append(item)
+
+        if len(distinct_values) <= 1:
+            continue
+
+        conflict_values = []
+
+        for matching_items in distinct_values.values():
+            for item in matching_items:
+                conflict_values.append({
+                    "source_type": item["source_type"],
+                    "source_id": item["source_id"],
+                    "field": item["field"],
+                    "value": item["content"],
+                })
+
+        conflicts.append({
+            "entity_key": entity_key,
+            "field": field,
+            "values": conflict_values,
+        })
+
+    return conflicts
+
+
+def describe_conflicts(conflicts: list[dict]) -> list[str]:
+    messages = []
+
+    for conflict in conflicts:
+        field = conflict["field"]
+        values = conflict["values"]
+
+        descriptions = [
+            f"{item['value']} ({item['source_type']} #{item['source_id']})"
+            for item in values
+        ]
+
+        messages.append(
+            f"Conflicting values were found for {field}: "
+            + "; ".join(descriptions)
+            + ". Please review and resolve this information."
+        )
+
+    return messages

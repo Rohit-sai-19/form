@@ -1,0 +1,20 @@
+services:
+  db:
+    image: postgres:16
+    container_name: universal_app_agent_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: universal_agent
+      POSTGRES_USER: universal_user
+      POSTGRES_PASSWORD: change_me_local
+    ports:
+      - "5433:5432"
+    volumes:
+      - universal_agent_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U universal_user -d universal_agent"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+volumes:
+  universal_agent_pgdata:

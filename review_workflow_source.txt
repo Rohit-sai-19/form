@@ -1,0 +1,2268 @@
+﻿
+
+==================================================
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\api\routes.py
+==================================================
+from pathlib import Path
+from uuid import uuid4
+
+from app.services.application_ai.form_interpreter import (
+    interpret_form,
+)
+
+from app.services.application_ai.form_knowledge_lookup import (
+    lookup_form_knowledge,
+)
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from sqlalchemy.orm import Session
+from sqlalchemy import select, func
+
+from app.core.database import get_db
+from app.core.config import settings
+
+from app.models.entities import (
+    Profile,
+    Company,
+    Founder,
+    ProfileFact,
+    Document,
+)
+
+from app.schemas import (
+    ProfileCreate,
+    ProfileOut,
+    CompanyCreate,
+    CompanyOut,
+    FounderCreate,
+    FounderOut,
+    FactCreate,
+    FactOut,
+    DocumentOut,
+    DocumentDetail,
+    KnowledgeSummary,
+    AIGenerateRequest,
+    AIGenerateResponse,
+    EvidenceCreate,
+    EvidenceVerifyRequest,
+    EvidenceSupersedeRequest,
+    EvidenceOut,
+    EvidenceVerificationEventOut,
+    FormDetectRequest,
+    FormDetectResponse,
+    FormDetectResponse,
+    FormLookupRequest,
+    CandidateApprovalRequest,
+)
+
+from app.models.evidence import EvidenceRecord
+
+from app.services.form_detection import (
+    detect_forms,
+    FormDetectionError,
+    UnsafeURLError,
+)
+
+from app.services.extraction import extract_text, ALLOWED
+
+from app.services.ai_provider import (
+    get_ai_provider,
+    AIProviderError,
+)
+
+from app.services.ai_generation import generate_application_answer
+
+from app.services.evidence_service import (
+    create_evidence,
+    get_evidence,
+    list_evidence,
+    verify_evidence,
+    supersede_evidence,
+    get_evidence_history,
+    EvidenceError,
+    EvidenceNotFoundError,
+    EvidenceValidationError,
+    InvalidStatusTransitionError,
+)
+
+
+router = APIRouter()
+
+
+# ---------------------------------------------------------
+# General
+# ---------------------------------------------------------
+
+@router.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+# ---------------------------------------------------------
+# Profiles
+# ---------------------------------------------------------
+
+@router.post("/profiles", response_model=ProfileOut, status_code=201)
+def create_profile(payload: ProfileCreate, db: Session = Depends(get_db)):
+    data = payload.model_dump()
+    data["extra_data"] = str(data.pop("extra_data"))
+
+    item = Profile(**data)
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+
+    return item
+
+
+@router.get("/profiles", response_model=list[ProfileOut])
+def list_profiles(db: Session = Depends(get_db)):
+    return db.scalars(
+        select(Profile).order_by(Profile.id.desc())
+    ).all()
+
+
+@router.get("/profiles/{profile_id}", response_model=ProfileOut)
+def get_profile(profile_id: int, db: Session = Depends(get_db)):
+    item = db.get(Profile, profile_id)
+
+    if not item:
+        raise HTTPException(404, "Profile not found")
+
+    return item
+
+
+# ---------------------------------------------------------
+# Companies
+# ---------------------------------------------------------
+
+@router.post("/companies", response_model=CompanyOut, status_code=201)
+def create_company(payload: CompanyCreate, db: Session = Depends(get_db)):
+    item = Company(**payload.model_dump())
+
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+
+    return item
+
+
+@router.get("/companies", response_model=list[CompanyOut])
+def list_companies(db: Session = Depends(get_db)):
+    return db.scalars(
+        select(Company).order_by(Company.id.desc())
+    ).all()
+
+
+# ---------------------------------------------------------
+# Founders
+# ---------------------------------------------------------
+
+@router.post("/founders", response_model=FounderOut, status_code=201)
+def create_founder(payload: FounderCreate, db: Session = Depends(get_db)):
+    if not db.get(Profile, payload.profile_id):
+        raise HTTPException(404, "Profile not found")
+
+    item = Founder(**payload.model_dump())
+
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+
+    return item
+
+
+# ---------------------------------------------------------
+# Profile facts
+# ---------------------------------------------------------
+
+@router.post("/profile-facts", response_model=FactOut, status_code=201)
+def create_fact(payload: FactCreate, db: Session = Depends(get_db)):
+    if (
+        payload.source_document_id
+        and not db.get(Document, payload.source_document_id)
+    ):
+        raise HTTPException(404, "Source document not found")
+
+    item = ProfileFact(**payload.model_dump())
+
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+
+    return item
+
+
+@router.get("/profile-facts", response_model=list[FactOut])
+def list_facts(db: Session = Depends(get_db)):
+    return db.scalars(
+        select(ProfileFact).order_by(ProfileFact.id.desc())
+    ).all()
+
+
+# ---------------------------------------------------------
+# Documents
+# ---------------------------------------------------------
+
+@router.post("/documents", response_model=DocumentOut, status_code=201)
+async def upload_document(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    filename = Path(file.filename or "upload").name
+    suffix = Path(filename).suffix.lower()
+
+    if suffix not in ALLOWED:
+        raise HTTPException(
+            400,
+            "Unsupported file type. Upload PDF, DOCX, or TXT.",
+        )
+
+    content = await file.read()
+
+    if not content:
+        raise HTTPException(400, "The uploaded file is empty.")
+
+    if len(content) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(
+            413,
+            f"File exceeds {settings.max_upload_mb} MB limit.",
+        )
+
+    try:
+        extracted = extract_text(filename, content)
+    except Exception as exc:
+        raise HTTPException(
+            400,
+            f"Could not extract document text: {exc}",
+        ) from exc
+
+    stored = f"{uuid4().hex}{suffix}"
+
+    (settings.upload_path / stored).write_bytes(content)
+
+    item = Document(
+        filename=filename,
+        stored_filename=stored,
+        content_type=file.content_type or "application/octet-stream",
+        size_bytes=len(content),
+        extracted_text=extracted,
+        status="EXTRACTED" if extracted else "UPLOADED_NO_TEXT",
+    )
+
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+
+    return item
+
+
+@router.get("/documents", response_model=list[DocumentOut])
+def list_documents(db: Session = Depends(get_db)):
+    return db.scalars(
+        select(Document).order_by(Document.id.desc())
+    ).all()
+
+
+@router.get("/documents/{document_id}", response_model=DocumentDetail)
+def get_document(document_id: int, db: Session = Depends(get_db)):
+    item = db.get(Document, document_id)
+
+    if not item:
+        raise HTTPException(404, "Document not found")
+
+    return item
+
+
+@router.delete("/documents/{document_id}")
+def delete_document(document_id: int, db: Session = Depends(get_db)):
+    item = db.get(Document, document_id)
+
+    if not item:
+        raise HTTPException(404, "Document not found")
+
+    path = settings.upload_path / item.stored_filename
+
+    if path.exists():
+        path.unlink()
+
+    db.delete(item)
+    db.commit()
+
+    return {"deleted": True, "document_id": document_id}
+
+
+# ---------------------------------------------------------
+# Knowledge summary
+# ---------------------------------------------------------
+
+@router.get("/knowledge/summary", response_model=KnowledgeSummary)
+def knowledge_summary(db: Session = Depends(get_db)):
+    return KnowledgeSummary(
+        profiles=db.scalar(
+            select(func.count()).select_from(Profile)
+        ) or 0,
+        companies=db.scalar(
+            select(func.count()).select_from(Company)
+        ) or 0,
+        documents=db.scalar(
+            select(func.count()).select_from(Document)
+        ) or 0,
+        facts=db.scalar(
+            select(func.count()).select_from(ProfileFact)
+        ) or 0,
+    )
+
+
+# ---------------------------------------------------------
+# AI
+# ---------------------------------------------------------
+
+@router.get("/ai/status")
+async def ai_status():
+    try:
+        provider = get_ai_provider()
+        return await provider.check_connection()
+
+    except AIProviderError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post("/ai/generate", response_model=AIGenerateResponse)
+async def generate_ai_answer(
+    payload: AIGenerateRequest,
+    db: Session = Depends(get_db),
+):
+    try:
+        result = await generate_application_answer(
+            question=payload.question,
+            db=db,
+            max_length=payload.max_length,
+        )
+
+        return result
+
+    except AIProviderError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc),
+        ) from exc
+
+
+# ---------------------------------------------------------
+# Evidence lifecycle
+# ---------------------------------------------------------
+
+@router.post(
+    "/evidence",
+    response_model=EvidenceOut,
+    status_code=201,
+)
+def create_evidence_endpoint(
+    payload: EvidenceCreate,
+    db: Session = Depends(get_db),
+):
+    try:
+        return create_evidence(
+            db,
+            **payload.model_dump(),
+        )
+
+    except EvidenceNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+    except EvidenceValidationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    except EvidenceError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get(
+    "/evidence",
+    response_model=list[EvidenceOut],
+)
+def list_evidence_endpoint(
+    entity_type: str | None = None,
+    entity_id: int | None = None,
+    field_key: str | None = None,
+    verification_status: str | None = None,
+    db: Session = Depends(get_db),
+):
+    try:
+        return list_evidence(
+            db,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            field_key=field_key,
+            verification_status=verification_status,
+        )
+
+    except EvidenceValidationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    except EvidenceError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get(
+    "/evidence/{evidence_id}",
+    response_model=EvidenceOut,
+)
+def get_evidence_endpoint(
+    evidence_id: int,
+    db: Session = Depends(get_db),
+):
+    try:
+        return get_evidence(db, evidence_id)
+
+    except EvidenceNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post(
+    "/evidence/{evidence_id}/verify",
+    response_model=EvidenceOut,
+)
+def verify_evidence_endpoint(
+    evidence_id: int,
+    payload: EvidenceVerifyRequest,
+    db: Session = Depends(get_db),
+):
+    try:
+        return verify_evidence(
+            db,
+            evidence_id=evidence_id,
+            **payload.model_dump(),
+        )
+
+    except EvidenceNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+    except InvalidStatusTransitionError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+    except EvidenceValidationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    except EvidenceError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post(
+    "/evidence/{evidence_id}/supersede",
+    response_model=EvidenceOut,
+    status_code=201,
+)
+def supersede_evidence_endpoint(
+    evidence_id: int,
+    payload: EvidenceSupersedeRequest,
+    db: Session = Depends(get_db),
+):
+    try:
+        return supersede_evidence(
+            db,
+            evidence_id=evidence_id,
+            **payload.model_dump(),
+        )
+
+    except EvidenceNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+    except InvalidStatusTransitionError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+    except EvidenceValidationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    except EvidenceError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get(
+    "/evidence/{evidence_id}/history",
+    response_model=list[EvidenceVerificationEventOut],
+)
+def get_evidence_history_endpoint(
+    evidence_id: int,
+    db: Session = Depends(get_db),
+):
+    try:
+        return get_evidence_history(db, evidence_id)
+
+    except EvidenceNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+    except EvidenceError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+# ---------------------------------------------------------
+# Dynamic Form Detection
+# ---------------------------------------------------------
+@router.post(
+    "/forms/detect",
+    response_model=FormDetectResponse,
+)
+def detect_application_form(
+    payload: FormDetectRequest,
+):
+    try:
+        result = detect_forms(str(payload.url))
+        return result
+
+    except UnsafeURLError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        ) from exc
+
+    except FormDetectionError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+# ---------------------------------------------------------
+# Form Knowledge Lookup
+# ---------------------------------------------------------
+@router.post("/forms/lookup")
+def lookup_application_form(
+    payload: FormLookupRequest,
+    db: Session = Depends(get_db),
+):
+    if not payload.forms:
+        raise HTTPException(
+            status_code=400,
+            detail="No forms were provided for knowledge lookup.",
+        )
+
+    results = []
+
+    application_entities = None
+    application_selection = None
+
+    for detected_form in payload.forms:
+        interpreted = interpret_form(
+            detected_form.model_dump()
+        )
+
+        lookup = lookup_form_knowledge(
+            interpreted,
+            db,
+            selected_founder_id=payload.selected_founder_id,
+            selected_company_id=payload.selected_company_id,
+        )
+
+        if application_entities is None:
+            application_entities = lookup["available_entities"]
+            application_selection = lookup["selected_entities"]
+
+        results.append({
+            "interpreted_form": interpreted,
+            "knowledge_lookup": lookup,
+        })
+
+    return {
+        "requested_url": payload.requested_url,
+        "final_url": payload.final_url,
+        "page_title": payload.page_title,
+        "form_count": len(results),
+        "available_entities": application_entities,
+        "selected_entities": application_selection,
+        "forms": results,
+    }
+
+
+# ---------------------------------------------------------
+# Candidate Approval
+# ---------------------------------------------------------
+
+@router.post(
+    "/forms/approve-candidate",
+    response_model=EvidenceOut,
+)
+def approve_form_candidate(
+    payload: CandidateApprovalRequest,
+    db: Session = Depends(get_db),
+):
+    # Supported source fields and their canonical field names.
+    source_field_map = {
+        "profile": {
+            "name": "name",
+            "email": "email",
+            "phone": "phone",
+            "location": "location",
+            "bio": "bio",
+            "linkedin_url": "linkedin_url",
+            "website_url": "website_url",
+        },
+        "founder": {
+            "role": "role",
+            "experience_years": "experience_years",
+            "education": "education",
+        },
+        "company": {
+            "name": "name",
+            "website": "website_url",
+            "industry": "industry",
+            "business_model": "business_model",
+            "description": "description",
+            "stage": "stage",
+            "location": "location",
+        },
+    }
+
+    source_models = {
+        "profile": Profile,
+        "founder": Founder,
+        "company": Company,
+    }
+
+    # Validate source type and field.
+    allowed_fields = source_field_map.get(payload.source_type)
+
+    if not allowed_fields:
+        raise HTTPException(400, "Unsupported candidate source.")
+
+    expected_field = allowed_fields.get(payload.source_field)
+
+    if expected_field != payload.canonical_field:
+        raise HTTPException(
+            400,
+            "Source field does not match the canonical field.",
+        )
+
+    # Load the original source record.
+    source_model = source_models[payload.source_type]
+    source_record = db.get(source_model, payload.source_id)
+
+    if not source_record:
+        raise HTTPException(404, "Candidate source record not found.")
+
+    # Confirm the source belongs to the selected application entity.
+    if payload.application_entity_type == "company":
+
+        if payload.source_type != "company":
+            raise HTTPException(
+                400,
+                "Company candidates must come from company records.",
+            )
+
+        if payload.source_id != payload.application_entity_id:
+            raise HTTPException(
+                400,
+                "Candidate does not belong to the selected company.",
+            )
+
+        evidence_entity_type = "company"
+        evidence_entity_id = payload.application_entity_id
+
+    else:
+        if payload.source_type == "profile":
+
+            if payload.source_id != payload.application_entity_id:
+                raise HTTPException(
+                    400,
+                    "Candidate does not belong to the selected founder.",
+                )
+
+            evidence_entity_type = "profile"
+            evidence_entity_id = payload.source_id
+
+        elif payload.source_type == "founder":
+
+            if source_record.profile_id != payload.application_entity_id:
+                raise HTTPException(
+                    400,
+                    "Founder record does not belong to the selected profile.",
+                )
+
+            evidence_entity_type = "founder"
+            evidence_entity_id = payload.source_id
+
+        else:
+            raise HTTPException(
+                400,
+                "Founder candidates must come from profile or founder records.",
+            )
+
+    # Ensure the source value has not changed since lookup.
+    current_value = getattr(
+        source_record,
+        payload.source_field,
+        None,
+    )
+
+    if current_value is None:
+        raise HTTPException(
+            409,
+            "The original candidate value no longer exists.",
+        )
+
+    if str(current_value).strip() != payload.value.strip():
+        raise HTTPException(
+            409,
+            "Candidate value has changed. Run knowledge lookup again.",
+        )
+
+    # Check whether this exact candidate already has evidence.
+    statement = (
+        select(EvidenceRecord)
+        .where(
+            EvidenceRecord.entity_type == evidence_entity_type,
+            EvidenceRecord.entity_id == evidence_entity_id,
+            EvidenceRecord.field_key == payload.canonical_field,
+            EvidenceRecord.value == payload.value.strip(),
+            EvidenceRecord.source_type == payload.source_type,
+            EvidenceRecord.source_id == payload.source_id,
+            EvidenceRecord.source_field == payload.source_field,
+        )
+        .order_by(EvidenceRecord.id.desc())
+    )
+
+    existing = db.scalars(statement).first()
+
+    if existing:
+        if existing.verification_status == "USER_CONFIRMED":
+            return existing
+
+        if existing.verification_status in ("REJECTED", "SUPERSEDED"):
+            raise HTTPException(
+                409,
+                "This candidate was previously rejected or superseded.",
+            )
+
+        # An existing unverified candidate can be approved directly.
+        try:
+            return verify_evidence(
+                db,
+                evidence_id=existing.id,
+                new_status="USER_CONFIRMED",
+                actor_type="USER",
+                actor_id=payload.actor_id,
+                notes="Approved during application form review.",
+            )
+        except EvidenceError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    # Create evidence for the approved candidate.
+    try:
+        evidence = create_evidence(
+            db,
+            entity_type=evidence_entity_type,
+            entity_id=evidence_entity_id,
+            field_key=payload.canonical_field,
+            value=payload.value.strip(),
+            provenance_type="USER_ENTERED",
+            source_type=payload.source_type,
+            source_id=payload.source_id,
+            source_field=payload.source_field,
+            actor_type="USER",
+            actor_id=payload.actor_id,
+            notes="Approved during application form review.",
+        )
+
+        # Explicitly mark the new evidence as confirmed.
+        return verify_evidence(
+            db,
+            evidence_id=evidence.id,
+            new_status="USER_CONFIRMED",
+            actor_type="USER",
+            actor_id=payload.actor_id,
+            notes="User approved candidate for application use.",
+        )
+
+    except EvidenceError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+
+==================================================
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\schemas.py
+==================================================
+from datetime import datetime
+from pydantic import BaseModel, EmailStr, Field, ConfigDict
+
+class ProfileCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    email: EmailStr | None = None
+    phone: str | None = None
+    location: str | None = None
+    bio: str | None = None
+    linkedin_url: str | None = None
+    website_url: str | None = None
+    extra_data: dict = Field(default_factory=dict)
+
+class ProfileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    email: str | None
+    phone: str | None
+    location: str | None
+    bio: str | None
+    linkedin_url: str | None
+    website_url: str | None
+    created_at: datetime
+
+class CompanyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    website: str | None = None
+    industry: str | None = None
+    business_model: str | None = None
+    description: str | None = None
+    stage: str | None = None
+    location: str | None = None
+
+class CompanyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    website: str | None
+    industry: str | None
+    business_model: str | None
+    description: str | None
+    stage: str | None
+    location: str | None
+    created_at: datetime
+
+class FounderCreate(BaseModel):
+    profile_id: int
+    role: str | None = None
+    experience_years: float | None = None
+    education: str | None = None
+
+class FounderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    profile_id: int
+    role: str | None
+    experience_years: float | None
+    education: str | None
+
+class FactCreate(BaseModel):
+    key: str
+    value: str
+    source: str = "USER_ENTERED"
+    source_document_id: int | None = None
+    confidence: float = Field(default=1.0, ge=0, le=1)
+    notes: str | None = None
+
+class FactOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    key: str
+    value: str
+    source: str
+    source_document_id: int | None
+    confidence: float
+    notes: str | None
+    created_at: datetime
+
+class DocumentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    filename: str
+    content_type: str
+    size_bytes: int
+    status: str
+    created_at: datetime
+
+class DocumentDetail(DocumentOut):
+    extracted_text: str | None
+
+class KnowledgeSummary(BaseModel):
+    profiles: int
+    companies: int
+    documents: int
+    facts: int
+
+
+class AIGenerateRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=5000)
+    max_length: int = Field(default=1000, ge=50, le=5000)
+
+
+class AIEvidence(BaseModel):
+    source_type: str
+    source_id: int
+    field: str
+
+
+class AIGenerateResponse(BaseModel):
+    question: str
+    answer: str
+    status: str
+    confidence: str
+    evidence: list[AIEvidence]
+    missing_information: list[str]
+    provider: str | None
+    model: str | None
+
+
+# ---------------------------------------------------------
+# Evidence Lifecycle Schemas
+# ---------------------------------------------------------
+
+from typing import Literal
+
+
+EvidenceEntityType = Literal["profile", "company", "founder"]
+EvidenceProvenanceType = Literal[
+    "USER_ENTERED",
+    "DOCUMENT_EXTRACTED",
+    "AI_EXTRACTED",
+    "IMPORTED",
+    "UNKNOWN",
+]
+EvidenceSourceType = Literal[
+    "profile",
+    "company",
+    "founder",
+    "profile_fact",
+    "document",
+]
+EvidenceActorType = Literal["USER", "SYSTEM", "AI", "IMPORT"]
+EvidenceVerificationStatus = Literal[
+    "UNVERIFIED",
+    "PENDING_REVIEW",
+    "USER_CONFIRMED",
+    "REJECTED",
+    "SUPERSEDED",
+]
+
+
+class EvidenceCreate(BaseModel):
+    entity_type: EvidenceEntityType
+    entity_id: int = Field(gt=0)
+    field_key: str = Field(min_length=1, max_length=200)
+    value: str = Field(min_length=1)
+    provenance_type: EvidenceProvenanceType = "UNKNOWN"
+    source_type: EvidenceSourceType | None = None
+    source_id: int | None = Field(default=None, gt=0)
+    source_field: str | None = Field(default=None, max_length=200)
+    actor_type: EvidenceActorType = "USER"
+    actor_id: str | None = Field(default=None, max_length=100)
+    notes: str | None = None
+
+
+class EvidenceVerifyRequest(BaseModel):
+    new_status: Literal[
+        "UNVERIFIED",
+        "PENDING_REVIEW",
+        "USER_CONFIRMED",
+        "REJECTED",
+    ]
+    actor_type: EvidenceActorType = "USER"
+    actor_id: str | None = Field(default=None, max_length=100)
+    notes: str | None = None
+
+
+class EvidenceSupersedeRequest(BaseModel):
+    new_value: str = Field(min_length=1)
+    provenance_type: EvidenceProvenanceType | None = None
+    source_type: EvidenceSourceType | None = None
+    source_id: int | None = Field(default=None, gt=0)
+    source_field: str | None = Field(default=None, max_length=200)
+    actor_type: EvidenceActorType = "USER"
+    actor_id: str | None = Field(default=None, max_length=100)
+    notes: str | None = None
+
+
+class EvidenceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    entity_type: str
+    entity_id: int
+    field_key: str
+    value: str
+    provenance_type: str
+    source_type: str | None
+    source_id: int | None
+    source_field: str | None
+    verification_status: str
+    superseded_by_id: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class EvidenceVerificationEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    evidence_record_id: int
+    previous_status: str | None
+    new_status: str
+    actor_type: str
+    actor_id: str | None
+    notes: str | None
+    created_at: datetime
+
+
+# ---------------------------------------------------------
+# Dynamic Form Detection Schemas
+# ---------------------------------------------------------
+
+from pydantic import HttpUrl
+
+
+class FormDetectRequest(BaseModel):
+    url: HttpUrl
+
+
+class DetectedOption(BaseModel):
+    label: str
+    value: str
+    selected: bool = False
+    disabled: bool = False
+
+
+class DetectedField(BaseModel):
+    tag: str
+    field_type: str
+    name: str | None = None
+    field_id: str | None = None
+    label: str | None = None
+    placeholder: str | None = None
+    required: bool = False
+    disabled: bool = False
+    readonly: bool = False
+    value: str | None = None
+    options: list[DetectedOption] = Field(default_factory=list)
+    min_value: str | None = None
+    max_value: str | None = None
+    min_length: int | None = None
+    max_length: int | None = None
+    pattern: str | None = None
+    help_text: str | None = None
+
+
+class DetectedForm(BaseModel):
+    index: int
+    form_id: str | None = None
+    name: str | None = None
+    action: str
+    method: str
+    enctype: str
+    fields: list[DetectedField] = Field(default_factory=list)
+    submit_buttons: list[str] = Field(default_factory=list)
+
+
+class FormDetectResponse(BaseModel):
+    requested_url: str
+    final_url: str
+    page_title: str
+    form_count: int
+    forms: list[DetectedForm]
+    warnings: list[str] = Field(default_factory=list)
+
+class FormLookupRequest(FormDetectResponse):
+    """
+    Form detection result plus application-level entity selections.
+
+    selected_founder_id refers to Profile.id, not Founder.id.
+    selected_company_id refers to Company.id.
+    """
+
+    selected_founder_id: int | None = Field(default=None, ge=1)
+    selected_company_id: int | None = Field(default=None, ge=1)
+
+class CandidateApprovalRequest(BaseModel):
+    application_entity_type: Literal["founder", "company"]
+    application_entity_id: int = Field(gt=0)
+
+    canonical_field: str = Field(min_length=1, max_length=200)
+
+    source_type: Literal["profile", "founder", "company"]
+    source_id: int = Field(gt=0)
+    source_field: str = Field(min_length=1, max_length=200)
+
+    value: str = Field(min_length=1)
+
+    actor_id: str | None = None
+
+
+==================================================
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\form_detection.py
+==================================================
+
+import logging
+import ipaddress
+import socket
+from urllib.parse import urlparse
+
+from playwright.sync_api import (
+    sync_playwright,
+    Error as PlaywrightError,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class FormDetectionError(Exception):
+    pass
+
+
+class UnsafeURLError(FormDetectionError):
+    pass
+
+
+def validate_public_url(url: str) -> None:
+    """Allow HTTP/HTTPS URLs resolving only to public IP addresses."""
+
+    try:
+        parsed = urlparse(url)
+
+        if parsed.scheme not in {"http", "https"}:
+            raise UnsafeURLError("Only HTTP and HTTPS URLs are allowed.")
+
+        if not parsed.hostname:
+            raise UnsafeURLError("The URL must contain a hostname.")
+
+        if parsed.username or parsed.password:
+            raise UnsafeURLError("URLs containing credentials are not allowed.")
+
+        if parsed.port and parsed.port not in {80, 443}:
+            raise UnsafeURLError("Only ports 80 and 443 are allowed.")
+
+        hostname = parsed.hostname
+
+        try:
+            addresses = [ipaddress.ip_address(hostname)]
+        except ValueError:
+            results = socket.getaddrinfo(
+                hostname,
+                parsed.port or (443 if parsed.scheme == "https" else 80),
+                type=socket.SOCK_STREAM,
+            )
+            addresses = [
+                ipaddress.ip_address(result[4][0])
+                for result in results
+            ]
+
+        if not addresses:
+            raise UnsafeURLError("Hostname did not resolve.")
+
+        if any(not address.is_global for address in addresses):
+            raise UnsafeURLError(
+                "The URL resolves to a non-public IP address."
+            )
+
+    except UnsafeURLError:
+        raise
+    except (ValueError, socket.gaierror, OSError) as exc:
+        raise UnsafeURLError(
+            "The URL hostname could not be validated."
+        ) from exc
+
+
+
+EXTRACTION_SCRIPT = r"""
+() => {
+    const clean = (value) => {
+        if (!value) return null;
+        const result = String(value).replace(/\s+/g, " ").trim();
+        return result || null;
+    };
+
+    function getLabel(element, includeGroupLabel = true) {
+        if (element.labels && element.labels.length) {
+            const text = [...element.labels]
+                .map(label => clean(label.innerText || label.textContent))
+                .filter(Boolean)
+                .join(" ");
+
+            if (text) return text;
+        }
+
+        const ariaLabel = clean(element.getAttribute("aria-label"));
+        if (ariaLabel) return ariaLabel;
+
+        const labelledBy = element.getAttribute("aria-labelledby");
+
+        if (labelledBy) {
+            const text = labelledBy
+                .split(/\s+/)
+                .map(id => document.getElementById(id))
+                .filter(Boolean)
+                .map(node => clean(node.innerText || node.textContent))
+                .filter(Boolean)
+                .join(" ");
+
+            if (text) return text;
+        }
+
+        if (includeGroupLabel) {
+            const fieldset = element.closest("fieldset");
+
+            if (fieldset) {
+                const legend = fieldset.querySelector("legend");
+                if (legend) {
+                    const text = clean(
+                        legend.innerText || legend.textContent
+                    );
+                    if (text) return text;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    function getGroupLabel(elements) {
+        const first = elements[0];
+
+        const fieldset = first.closest("fieldset");
+
+        if (fieldset) {
+            const legend = fieldset.querySelector("legend");
+            if (legend) {
+                const text = clean(
+                    legend.innerText || legend.textContent
+                );
+                if (text) return text;
+            }
+        }
+
+        const group = first.closest(
+            "[role='radiogroup'], [role='group']"
+        );
+
+        if (group) {
+            return clean(
+                group.getAttribute("aria-label")
+            );
+        }
+
+        return null;
+    }
+
+    function getHelpText(element) {
+        const describedBy = element.getAttribute("aria-describedby");
+
+        if (describedBy) {
+            const text = describedBy
+                .split(/\s+/)
+                .map(id => document.getElementById(id))
+                .filter(Boolean)
+                .map(node => clean(node.innerText || node.textContent))
+                .filter(Boolean)
+                .join(" ");
+
+            if (text) return text;
+        }
+
+        const parent = element.parentElement;
+
+        if (parent) {
+            const help = parent.querySelector(
+                "small, .help-text, .hint, [role='note']"
+            );
+
+            if (help) {
+                return clean(help.innerText || help.textContent);
+            }
+        }
+
+        return null;
+    }
+
+    function getOptions(element) {
+        if (element.tagName === "SELECT") {
+            return [...element.options].map(option => ({
+                label: clean(option.label || option.textContent) || "",
+                value: option.value,
+                selected: option.selected,
+                disabled: option.disabled
+            }));
+        }
+
+        if (
+            element.type === "radio" ||
+            element.type === "checkbox"
+        ) {
+            return [{
+                label: getLabel(element, false) || element.value || "",
+                value: element.value,
+                selected: element.checked,
+                disabled: element.disabled
+            }];
+        }
+
+        return [];
+    }
+
+    function getField(element) {
+        const tag = element.tagName.toLowerCase();
+
+        const fieldType = tag === "input"
+            ? (element.type || "text").toLowerCase()
+            : tag;
+
+        return {
+            tag,
+            field_type: fieldType,
+            name: element.name || null,
+            field_id: element.id || null,
+            label: getLabel(element),
+            placeholder: element.getAttribute("placeholder"),
+            required: Boolean(element.required),
+            disabled: Boolean(element.disabled),
+            readonly: Boolean(element.readOnly),
+            value: (
+                fieldType === "password" ||
+                fieldType === "file"
+            ) ? null : (element.value ?? null),
+            options: getOptions(element),
+            min_value: element.getAttribute("min"),
+            max_value: element.getAttribute("max"),
+            min_length: element.minLength >= 0
+                ? element.minLength : null,
+            max_length: element.maxLength >= 0
+                ? element.maxLength : null,
+            pattern: element.getAttribute("pattern"),
+            help_text: getHelpText(element)
+        };
+    }
+
+    function groupFields(elements) {
+        const fields = elements.map(getField);
+        const grouped = [];
+        const processed = new Set();
+
+        for (let i = 0; i < elements.length; i++) {
+            if (processed.has(i)) continue;
+
+            const element = elements[i];
+            const field = fields[i];
+
+            const isGroupable = (
+                element.type === "radio" ||
+                element.type === "checkbox"
+            );
+
+            const name = element.name;
+
+            if (!isGroupable || !name) {
+                grouped.push(field);
+                processed.add(i);
+                continue;
+            }
+
+            const groupElements = [];
+            const groupFieldsList = [];
+
+            const container = element.closest(
+                "fieldset, [role='radiogroup'], [role='group']"
+            );
+
+            for (let j = i; j < elements.length; j++) {
+                const candidate = elements[j];
+
+                if (
+                    !processed.has(j) &&
+                    candidate.type === element.type &&
+                    candidate.name === name &&
+                    candidate.closest(
+                        "fieldset, [role='radiogroup'], [role='group']"
+                    ) === container
+                ) {
+                    groupElements.push(candidate);
+                    groupFieldsList.push(fields[j]);
+                    processed.add(j);
+                }
+            }
+
+            // Keep single controls as ordinary fields.
+            if (groupElements.length < 2) {
+                grouped.push(field);
+                continue;
+            }
+
+            const firstField = groupFieldsList[0];
+
+            grouped.push({
+                tag: "input",
+                field_type: element.type + "_group",
+                name: name,
+                field_id: firstField.field_id,
+                label: getGroupLabel(groupElements),
+                placeholder: null,
+                required: groupElements.some(el => el.required),
+                disabled: groupElements.every(el => el.disabled),
+                readonly: groupElements.every(el => el.readOnly),
+                value: null,
+                options: groupFieldsList.flatMap(f => f.options),
+                min_value: null,
+                max_value: null,
+                min_length: null,
+                max_length: null,
+                pattern: null,
+                help_text: groupFieldsList.find(
+                    f => f.help_text
+                )?.help_text || null
+            });
+        }
+
+        return grouped;
+    }
+
+    return [...document.forms].slice(0, 20).map((form, index) => {
+        const elements = [
+            ...form.querySelectorAll("input, select, textarea")
+        ].slice(0, 100);
+
+        const buttons = [
+            ...form.querySelectorAll(
+                "button, input[type='submit'], input[type='image']"
+            )
+        ].map(button => clean(
+            button.innerText ||
+            button.value ||
+            button.getAttribute("aria-label")
+        )).filter(Boolean);
+
+        return {
+            index,
+            form_id: form.id || null,
+            name: form.getAttribute("name"),
+            action: form.action || window.location.href,
+            method: (form.method || "get").toLowerCase(),
+            enctype: form.enctype || "",
+            fields: groupFields(elements),
+            submit_buttons: buttons
+        };
+    });
+}
+"""
+
+
+
+def detect_forms(url: str) -> dict:
+    validate_public_url(url)
+
+    warnings = []
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+
+            try:
+                context = browser.new_context(
+                    accept_downloads=False
+                )
+
+                try:
+                    page = context.new_page()
+                    page.set_default_navigation_timeout(20000)
+                    page.set_default_timeout(10000)
+
+                    def protect_request(route):
+                        try:
+                            validate_public_url(route.request.url)
+                            route.continue_()
+                        except Exception:
+                            route.abort()
+
+                    page.route("**/*", protect_request)
+
+                    response = page.goto(
+                        url,
+                        wait_until="domcontentloaded",
+                        timeout=20000,
+                    )
+
+                    if response and response.status >= 400:
+                        raise FormDetectionError(
+                            f"Webpage returned HTTP {response.status}."
+                        )
+
+                    page.wait_for_timeout(1000)
+
+                    page_title = page.title()
+                    final_url = page.url
+
+                    validate_public_url(final_url)
+
+                    forms = page.evaluate(EXTRACTION_SCRIPT)
+
+                    if len(forms) >= 20:
+                        warnings.append(
+                            "Form count limited to the first 20 forms."
+                        )
+
+                    if not forms:
+                        warnings.append(
+                            "No HTML forms detected. "
+                            "The page may use a custom JavaScript interface."
+                        )
+
+                    for form in forms:
+                        if len(form["fields"]) >= 100:
+                            warnings.append(
+                                f"Form {form['index']} was limited "
+                                "to its first 100 fields."
+                            )
+
+                    return {
+                        "requested_url": url,
+                        "final_url": final_url,
+                        "page_title": page_title,
+                        "form_count": len(forms),
+                        "forms": forms,
+                        "warnings": warnings,
+                    }
+
+                finally:
+                    context.close()
+
+            finally:
+                browser.close()
+
+    except (FormDetectionError, UnsafeURLError):
+        raise
+
+    except PlaywrightError as exc:
+        logger.exception("Playwright form detection error")
+        raise FormDetectionError(
+            f"Playwright error: {type(exc).__name__}: {str(exc)[:300]}"
+        ) from exc
+
+    except Exception as exc:
+        logger.exception(
+            "Unexpected form detection error: %s",
+            type(exc).__name__,
+        )
+        raise FormDetectionError(
+            f"Form detection failed: {type(exc).__name__}: {repr(exc)[:300]}"
+        ) from exc
+
+
+
+==================================================
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\backend\app\services\application_ai\form_knowledge_lookup.py
+==================================================
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.entities import Founder, Profile, Company
+
+from app.services.application_ai.knowledge_retriever import (
+    collect_knowledge,
+    tokenize,
+)
+
+
+DIRECT_FIELD_MAP = {
+    "founder": {
+        "name": {("profile", "name"), ("evidence", "name")},
+        "email": {("profile", "email"), ("evidence", "email")},
+        "phone": {("profile", "phone"), ("evidence", "phone")},
+        "location": {("profile", "location"), ("evidence", "location")},
+        "bio": {("profile", "bio"), ("evidence", "bio")},
+        "linkedin_url": {
+            ("profile", "linkedin_url"),
+            ("evidence", "linkedin_url"),
+        },
+        "website_url": {
+            ("profile", "website_url"),
+            ("evidence", "website_url"),
+        },
+        "role": {("founder", "role"), ("evidence", "role")},
+        "experience_years": {
+            ("founder", "experience_years"),
+            ("evidence", "experience_years"),
+        },
+        "education": {
+            ("founder", "education"),
+            ("evidence", "education"),
+        },
+    },
+    "company": {
+        "name": {("company", "name"), ("evidence", "name")},
+        "website_url": {
+            ("company", "website"),
+            ("company", "website_url"),
+            ("evidence", "website"),
+            ("evidence", "website_url"),
+        },
+        "location": {("company", "location"), ("evidence", "location")},
+        "industry": {("company", "industry"), ("evidence", "industry")},
+        "business_model": {
+            ("company", "business_model"),
+            ("evidence", "business_model"),
+        },
+        "description": {
+            ("company", "description"),
+            ("evidence", "description"),
+        },
+        "stage": {("company", "stage"), ("evidence", "stage")},
+    },
+}
+
+
+def _normalize(value: str | None) -> str:
+    return "".join(
+        character
+        for character in (value or "").lower()
+        if character.isalnum()
+    )
+
+
+def _entity_identity(item: dict, scope: str):
+    """
+    Return the logical entity identity.
+
+    Founder records use profile:<Profile.id>.
+    Company records use company:<Company.id>.
+    """
+
+    entity_key = item.get("entity_key")
+
+    if not entity_key:
+        return None, None
+
+    expected_prefix = "profile" if scope == "founder" else "company"
+
+    if not entity_key.startswith(f"{expected_prefix}:"):
+        return None, None
+
+    try:
+        entity_id = int(entity_key.split(":", 1)[1])
+    except (ValueError, IndexError):
+        return None, None
+
+    return entity_key, entity_id
+
+
+def _matches_direct_record(
+    item: dict,
+    canonical_field: str,
+    scope: str,
+    linked_profile_ids: set[int],
+    founder_profile_by_id: dict[int, int],
+) -> bool:
+
+    source_type = item["source_type"]
+    field = _normalize(item["field"])
+
+    allowed = DIRECT_FIELD_MAP.get(scope, {}).get(
+        canonical_field,
+        set(),
+    )
+
+    normalized_allowed = {
+        (source, _normalize(stored_field))
+        for source, stored_field in allowed
+    }
+
+    if (source_type, field) not in normalized_allowed:
+        return False
+
+    if source_type == "company":
+        return scope == "company"
+
+    if source_type == "founder":
+        return (
+            scope == "founder"
+            and item.get("linked_profile_id") in linked_profile_ids
+        )
+
+    if source_type == "profile":
+        return (
+            scope == "founder"
+            and item["source_id"] in linked_profile_ids
+        )
+
+    if source_type == "evidence":
+        entity_type = item.get("entity_type")
+        entity_id = item.get("entity_id")
+
+        if scope == "company":
+            return entity_type == "company"
+
+        if scope == "founder":
+            if entity_type == "founder":
+                return entity_id in founder_profile_by_id
+
+            if entity_type == "profile":
+                return entity_id in linked_profile_ids
+
+    return False
+
+
+def _public_candidate(
+    item: dict,
+    logical_entity_type: str | None = None,
+    logical_entity_id: int | None = None,
+    entity_key: str | None = None,
+) -> dict:
+
+    source_type = item["source_type"]
+    source_entity_type = item.get("entity_type")
+
+    if source_entity_type is None:
+        if source_type in {"profile", "founder", "company"}:
+            source_entity_type = source_type
+
+    source_entity_id = item.get("entity_id")
+
+    if source_entity_id is None and source_type in {
+        "profile",
+        "founder",
+        "company",
+    }:
+        source_entity_id = item["source_id"]
+
+    return {
+        "source_type": source_type,
+        "source_id": item["source_id"],
+        "field": item["field"],
+        "value": item["content"],
+        "entity_type": logical_entity_type,
+        "entity_id": logical_entity_id,
+        "entity_key": entity_key,
+        "source_entity_type": source_entity_type,
+        "source_entity_id": source_entity_id,
+        "verification_status": item.get("verification_status"),
+        "provenance_type": item.get("provenance_type"),
+        "requires_review": True,
+    }
+
+
+def _find_supplementary_records(
+    field: dict,
+    records: list[dict],
+    canonical_field: str,
+) -> list[dict]:
+
+    label = field.get("label") or ""
+    question = field.get("interpreted_question") or ""
+
+    search_words = tokenize(
+        f"{label} {question} {canonical_field}"
+    )
+
+    if not search_words:
+        return []
+
+    results = []
+
+    for item in records:
+        if item["source_type"] not in {
+            "profile_fact",
+            "document",
+        }:
+            continue
+
+        field_words = tokenize(item["field"])
+        content_words = tokenize(item["content"])
+
+        overlap = search_words.intersection(
+            field_words | content_words
+        )
+
+        if len(overlap) < 2:
+            continue
+
+        results.append({
+            **_public_candidate(item),
+            "matching_terms": sorted(overlap),
+            "reason": (
+                "This information has no explicit founder/company "
+                "relationship and requires manual verification."
+            ),
+        })
+
+    results.sort(
+        key=lambda item: len(item["matching_terms"]),
+        reverse=True,
+    )
+
+    return results[:3]
+
+
+def _load_available_entities(db: Session) -> dict:
+    """
+    Load the complete founder and company selection lists.
+
+    Founder IDs returned here are Profile.id values.
+    Only profiles linked to a Founder record are offered.
+    """
+
+    founder_rows = db.execute(
+        select(Profile.id, Profile.name)
+        .join(Founder, Founder.profile_id == Profile.id)
+        .distinct()
+        .order_by(Profile.id)
+    ).all()
+
+    company_rows = db.execute(
+        select(Company.id, Company.name)
+        .order_by(Company.id)
+    ).all()
+
+    return {
+        "founders": [
+            {
+                "entity_type": "founder",
+                "entity_id": row.id,
+                "name": row.name,
+            }
+            for row in founder_rows
+        ],
+        "companies": [
+            {
+                "entity_type": "company",
+                "entity_id": row.id,
+                "name": row.name,
+            }
+            for row in company_rows
+        ],
+    }
+
+
+def _build_entity_groups(
+    matched_items: list[dict],
+    records: list[dict],
+    scope: str,
+    available_entities: list[dict],
+) -> dict:
+    """
+    Build groups from ALL available entities, not just entities
+    that happen to contain a value for the current field.
+    """
+
+    groups = {}
+
+    prefix = "profile" if scope == "founder" else "company"
+
+    for entity in available_entities:
+        entity_id = entity["entity_id"]
+        entity_key = f"{prefix}:{entity_id}"
+
+        groups[entity_key] = {
+            "entity_type": scope,
+            "entity_id": entity_id,
+            "entity_key": entity_key,
+            "name": entity["name"],
+            "matched": [],
+        }
+
+    for item in matched_items:
+        entity_key, entity_id = _entity_identity(item, scope)
+
+        if entity_key not in groups:
+            continue
+
+        groups[entity_key]["matched"].append(
+            _public_candidate(
+                item,
+                scope,
+                entity_id,
+                entity_key,
+            )
+        )
+
+    return groups
+
+
+def _select_application_entity(
+    scope: str,
+    selected_founder_id: int | None,
+    selected_company_id: int | None,
+    available_entities: dict,
+):
+    """
+    Resolve the one application-level entity for this scope.
+
+    When only one entity exists, it can be used as the lookup
+    context. When multiple exist, an explicit selection is needed.
+    """
+
+    if scope == "founder":
+        selected_id = selected_founder_id
+        options = available_entities["founders"]
+    else:
+        selected_id = selected_company_id
+        options = available_entities["companies"]
+
+    if selected_id is not None:
+        selected = next(
+            (
+                item for item in options
+                if item["entity_id"] == selected_id
+            ),
+            None,
+        )
+
+        if selected is None:
+            return None, "entity_selection_invalid"
+
+        return selected, "selected"
+
+    if len(options) > 1:
+        return None, "entity_selection_required"
+
+    if len(options) == 1:
+        return options[0], "selected"
+
+    return None, "no_entities_available"
+
+
+def lookup_form_knowledge(
+    interpreted_form: dict,
+    db: Session,
+    selected_founder_id: int | None = None,
+    selected_company_id: int | None = None,
+) -> dict:
+    """
+    Find stored knowledge for every interpreted application field.
+
+    Entity selection is application-level:
+    - One selected founder is used for all founder fields.
+    - One selected company is used for all company fields.
+
+    This function does not approve candidates, generate answers,
+    fill fields, select options, or submit applications.
+    """
+
+    records = collect_knowledge(db)
+
+    founders = db.scalars(
+        select(Founder)
+    ).all()
+
+    founder_profile_by_id = {
+        founder.id: founder.profile_id
+        for founder in founders
+    }
+
+    linked_profile_ids = set(
+        founder_profile_by_id.values()
+    )
+
+    available_entities = _load_available_entities(db)
+
+    selected_founder, founder_selection_status = (
+        _select_application_entity(
+            "founder",
+            selected_founder_id,
+            selected_company_id,
+            available_entities,
+        )
+    )
+
+    selected_company, company_selection_status = (
+        _select_application_entity(
+            "company",
+            selected_founder_id,
+            selected_company_id,
+            available_entities,
+        )
+    )
+
+    selected_entities = {
+        "founder_id": (
+            selected_founder["entity_id"]
+            if selected_founder
+            else None
+        ),
+        "company_id": (
+            selected_company["entity_id"]
+            if selected_company
+            else None
+        ),
+    }
+
+    results = []
+
+    for field in interpreted_form.get(
+        "interpreted_fields", []
+    ):
+
+        canonical_field = field.get("canonical_field")
+        scope = field.get("scope")
+
+        base_result = {
+            "field_index": field.get("field_index"),
+            "label": field.get("label"),
+            "canonical_field": canonical_field,
+            "scope": scope,
+            "required": field.get("required", False),
+            "interpreted_question": field.get(
+                "interpreted_question"
+            ),
+            "matched": [],
+            "supplementary": [],
+            "entity_options": [],
+            "selected_entity": None,
+            "conflict": False,
+        }
+
+        if not canonical_field or scope not in {
+            "founder",
+            "company",
+        }:
+            results.append({
+                **base_result,
+                "status": "manual_review",
+                "message": (
+                    "The field could not be safely mapped "
+                    "to a founder or company knowledge record."
+                ),
+            })
+            continue
+
+        if scope == "founder":
+            selected_entity = selected_founder
+            selection_status = founder_selection_status
+            options = available_entities["founders"]
+        else:
+            selected_entity = selected_company
+            selection_status = company_selection_status
+            options = available_entities["companies"]
+
+        groups = _build_entity_groups(
+            [],
+            records,
+            scope,
+            options,
+        )
+
+        matched_items = []
+
+        for item in records:
+            if _matches_direct_record(
+                item,
+                canonical_field,
+                scope,
+                linked_profile_ids,
+                founder_profile_by_id,
+            ):
+                matched_items.append(item)
+
+        groups = _build_entity_groups(
+            matched_items,
+            records,
+            scope,
+            options,
+        )
+
+        entity_options = list(groups.values())
+        base_result["entity_options"] = entity_options
+
+        supplementary = _find_supplementary_records(
+            field,
+            records,
+            canonical_field,
+        )
+
+        base_result["supplementary"] = supplementary
+
+        if selection_status == "entity_selection_invalid":
+            results.append({
+                **base_result,
+                "status": "entity_selection_invalid",
+                "message": (
+                    "The selected application entity does not exist "
+                    "or is not registered as the required entity type."
+                ),
+            })
+            continue
+
+        if selection_status == "entity_selection_required":
+            results.append({
+                **base_result,
+                "status": "entity_selection_required",
+                "message": (
+                    f"Multiple {scope} records are available. "
+                    f"Select the {scope} for this application "
+                    "before reviewing its field information."
+                ),
+            })
+            continue
+
+        if selected_entity is None:
+            if supplementary:
+                status = "supplementary_review"
+                message = (
+                    "Potentially relevant information was found, "
+                    "but no registered entity is available to "
+                    "associate it with."
+                )
+            else:
+                status = "needs_information"
+                message = (
+                    f"No registered {scope} is available and "
+                    "no matching stored information was found."
+                )
+
+            results.append({
+                **base_result,
+                "status": status,
+                "message": message,
+            })
+            continue
+
+        selected_entity_id = selected_entity["entity_id"]
+        selected_entity_key = (
+            f"profile:{selected_entity_id}"
+            if scope == "founder"
+            else f"company:{selected_entity_id}"
+        )
+
+        selected_group = groups.get(selected_entity_key)
+
+        if selected_group is None:
+            # The selected entity is valid, but there is no
+            # matching group for this particular field.
+            selected_group = {
+                "entity_type": scope,
+                "entity_id": selected_entity_id,
+                "entity_key": selected_entity_key,
+                "name": selected_entity["name"],
+                "matched": [],
+            }
+
+        base_result["selected_entity"] = {
+            "entity_type": selected_group["entity_type"],
+            "entity_id": selected_group["entity_id"],
+            "entity_key": selected_group["entity_key"],
+            "name": selected_group["name"],
+        }
+
+        matched_records = selected_group["matched"]
+        base_result["matched"] = matched_records
+
+        distinct_values = {
+            item["value"].strip().casefold()
+            for item in matched_records
+            if item.get("value") is not None
+        }
+
+        conflict = len(distinct_values) > 1
+        base_result["conflict"] = conflict
+
+        if conflict:
+            status = "conflict_review"
+            message = (
+                "Multiple different values were found "
+                "for the selected entity. Resolve the "
+                "conflict before using this information."
+            )
+
+        elif matched_records:
+            status = "candidate_found_needs_review"
+            message = (
+                "Matching information was found for the "
+                "selected application entity. Review its "
+                "source and value before using it."
+            )
+
+        elif supplementary:
+            status = "supplementary_review"
+            message = (
+                "No directly associated value was found for "
+                "the selected entity. Potentially relevant "
+                "unassociated information requires manual review."
+            )
+
+        else:
+            status = "needs_information"
+            message = (
+                "No matching information was found for the "
+                "selected application entity. The system will "
+                "not use another entity's information."
+            )
+
+        results.append({
+            **base_result,
+            "status": status,
+            "message": message,
+        })
+
+    return {
+        "form_id": interpreted_form.get("form_id"),
+        "form_name": interpreted_form.get("form_name"),
+        "field_count": len(results),
+        "available_entities": available_entities,
+        "selected_entities": selected_entities,
+        "results": results,
+    }
+
+
+==================================================
+FILE: C:\Users\rohit\OneDrive\Desktop\universal-application-agent-phase3\frontend\app\page.tsx
+==================================================
+"use client";
+import { useEffect, useState } from "react";
+
+const API = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1";
+type Profile = {id:number;name:string;email?:string|null;phone?:string|null;location?:string|null;bio?:string|null;linkedin_url?:string|null;website_url?:string|null};
+type Company = {id:number;name:string;website?:string|null;industry?:string|null;stage?:string|null;description?:string|null};
+type Doc = {id:number;filename:string;content_type:string;size_bytes:number;status:string;created_at:string};
+type Fact = {id:number;key:string;value:string;source:string;confidence:number;source_document_id?:number|null};
+type Summary = {profiles:number;companies:number;documents:number;facts:number};
+
+export default function Home(){
+ const [profiles,setProfiles]=useState<Profile[]>([]),[companies,setCompanies]=useState<Company[]>([]),[docs,setDocs]=useState<Doc[]>([]),[facts,setFacts]=useState<Fact[]>([]);
+ const [summary,setSummary]=useState<Summary>({profiles:0,companies:0,documents:0,facts:0});
+ const [profile,setProfile]=useState({name:"",email:"",phone:"",location:"",bio:"",linkedin_url:""});
+ const [company,setCompany]=useState({name:"",website:"",industry:"",stage:"",description:""});
+ const [fact,setFact]=useState({key:"",value:""});
+ const [file,setFile]=useState<File|null>(null),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
+ async function request(path:string,options?:RequestInit){const res=await fetch(`${API}${path}`,options);const data=await res.json().catch(()=>({detail:"Unexpected server response"}));if(!res.ok)throw new Error(data.detail||`Request failed (${res.status})`);return data;}
+ async function refresh(){try{const [p,c,d,f,s]=await Promise.all([request("/profiles"),request("/companies"),request("/documents"),request("/profile-facts"),request("/knowledge/summary")]);setProfiles(p);setCompanies(c);setDocs(d);setFacts(f);setSummary(s);}catch(e){setMessage(e instanceof Error?e.message:"Could not load API data");}}
+ useEffect(()=>{refresh();},[]);
+ async function submitProfile(e:React.FormEvent){e.preventDefault();setBusy(true);setMessage("");try{await request("/profiles",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(profile)});setProfile({name:"",email:"",phone:"",location:"",bio:"",linkedin_url:""});setMessage("Founder profile saved.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Could not save profile");}finally{setBusy(false);}}
+ async function submitCompany(e:React.FormEvent){e.preventDefault();setBusy(true);setMessage("");try{await request("/companies",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(company)});setCompany({name:"",website:"",industry:"",stage:"",description:""});setMessage("Company profile saved.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Could not save company");}finally{setBusy(false);}}
+ async function upload(e:React.FormEvent){e.preventDefault();if(!file)return;setBusy(true);setMessage("");try{const fd=new FormData();fd.append("file",file);await request("/documents",{method:"POST",body:fd});setFile(null);setMessage("Document uploaded and text extraction completed where supported.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Upload failed");}finally{setBusy(false);}}
+ async function submitFact(e:React.FormEvent){e.preventDefault();setBusy(true);setMessage("");try{await request("/profile-facts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...fact,source:"USER_ENTERED",confidence:1})});setFact({key:"",value:""});setMessage("Knowledge fact saved.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Could not save fact");}finally{setBusy(false);}}
+ async function deleteDoc(id:number){if(!confirm("Delete this document and its extracted text?"))return;try{await request(`/documents/${id}`,{method:"DELETE"});setMessage("Document deleted.");await refresh();}catch(e){setMessage(e instanceof Error?e.message:"Delete failed");}}
+ return <main className="shell">
+  <header className="top"><div><div className="small muted">UNIVERSAL APPLICATION AGENT / PHASE 2</div><h1>Founder Knowledge Workspace</h1><div className="muted">Keep verified founder, company and document information in one place.</div></div><div className="row"><span className="pill">Local development</span><a href="http://127.0.0.1:8000/docs" target="_blank">API docs â†—</a></div></header>
+  {message&&<div className={`notice ${/error|failed|not found|exceeds|unsupported/i.test(message)?"error":""}`}>{message}</div>}
+  <section className="stats">
+   <div className="stat"><span className="muted small">Founder profiles</span><strong>{summary.profiles}</strong></div><div className="stat"><span className="muted small">Companies</span><strong>{summary.companies}</strong></div><div className="stat"><span className="muted small">Documents</span><strong>{summary.documents}</strong></div><div className="stat"><span className="muted small">Knowledge facts</span><strong>{summary.facts}</strong></div>
+  </section>
+  <section className="grid">
+   <div className="card"><h2>Founder profile</h2><p className="muted small">Personal and professional details used to answer application questions.</p><form onSubmit={submitProfile}>
+    <div className="field"><label>Full name *</label><input required value={profile.name} onChange={e=>setProfile({...profile,name:e.target.value})}/></div>
+    <div className="field"><label>Email</label><input type="email" value={profile.email} onChange={e=>setProfile({...profile,email:e.target.value})}/></div>
+    <div className="field"><label>Phone</label><input value={profile.phone} onChange={e=>setProfile({...profile,phone:e.target.value})}/></div>
+    <div className="field"><label>Location</label><input value={profile.location} onChange={e=>setProfile({...profile,location:e.target.value})}/></div>
+    <div className="field"><label>LinkedIn URL</label><input value={profile.linkedin_url} onChange={e=>setProfile({...profile,linkedin_url:e.target.value})}/></div>
+    <div className="field"><label>Short biography</label><textarea value={profile.bio} onChange={e=>setProfile({...profile,bio:e.target.value})}/></div>
+    <button className="btn" disabled={busy}>Save founder profile</button></form>
+    <h2 style={{marginTop:22}}>Saved founders</h2>{profiles.length?profiles.map(p=><div className="item" key={p.id}><b>{p.name}</b><div className="muted small">{p.email||"No email"} Â· {p.location||"Location not set"}</div></div>):<div className="empty">No profiles saved yet.</div>}
+   </div>
+   <div className="card"><h2>Company profile</h2><p className="muted small">Business details for accelerator, VC, grant and other applications.</p><form onSubmit={submitCompany}>
+    <div className="field"><label>Company name *</label><input required value={company.name} onChange={e=>setCompany({...company,name:e.target.value})}/></div>
+    <div className="field"><label>Website</label><input value={company.website} onChange={e=>setCompany({...company,website:e.target.value})}/></div>
+    <div className="field"><label>Industry</label><input value={company.industry} onChange={e=>setCompany({...company,industry:e.target.value})}/></div>
+    <div className="field"><label>Stage</label><select value={company.stage} onChange={e=>setCompany({...company,stage:e.target.value})}><option value="">Select stage</option><option>Idea</option><option>Pre-seed</option><option>Seed</option><option>Series A</option><option>Bootstrapped</option><option>Other</option></select></div>
+    <div className="field"><label>Company description</label><textarea value={company.description} onChange={e=>setCompany({...company,description:e.target.value})}/></div>
+    <button className="btn" disabled={busy}>Save company</button></form>
+    <h2 style={{marginTop:22}}>Saved companies</h2>{companies.length?companies.map(c=><div className="item" key={c.id}><b>{c.name}</b><div className="muted small">{c.industry||"Industry not set"} Â· {c.stage||"Stage not set"}</div></div>):<div className="empty">No companies saved yet.</div>}
+   </div>
+   <div className="card"><h2>Document library</h2><p className="muted small">Upload PDF, DOCX or TXT files (maximum 20 MB each). Extracted text is stored for later answer generation.</p><form onSubmit={upload}>
+    <div className="field"><label>Choose a document</label><input type="file" accept=".pdf,.docx,.txt" onChange={e=>setFile(e.target.files?.[0]||null)} required/></div>
+    <button className="btn" disabled={busy||!file}>Upload and extract text</button></form>
+    <h2 style={{marginTop:22}}>Uploaded documents</h2>{docs.length?docs.map(d=><div className="item" key={d.id}><div className="row" style={{justifyContent:"space-between"}}><b>{d.filename}</b><button className="btn secondary small" onClick={()=>deleteDoc(d.id)}>Delete</button></div><div className="muted small">{d.status} Â· {(d.size_bytes/1024).toFixed(1)} KB Â· ID {d.id}</div></div>):<div className="empty">No documents uploaded yet.</div>}
+   </div>
+   <div className="card"><h2>Knowledge facts</h2><p className="muted small">Add verified facts with their source. Later phases will use these as evidence for generated answers.</p><form onSubmit={submitFact}>
+    <div className="field"><label>Fact / field name *</label><input required placeholder="e.g. monthly_revenue" value={fact.key} onChange={e=>setFact({...fact,key:e.target.value})}/></div>
+    <div className="field"><label>Value *</label><textarea required placeholder="Enter the verified value" value={fact.value} onChange={e=>setFact({...fact,value:e.target.value})}/></div>
+    <button className="btn" disabled={busy}>Save knowledge fact</button></form>
+    <h2 style={{marginTop:22}}>Saved facts</h2>{facts.length?facts.map(f=><div className="item" key={f.id}><b>{f.key}</b><div>{f.value}</div><div className="muted small">Source: {f.source} Â· Confidence: {(f.confidence*100).toFixed(0)}% {f.source_document_id?`Â· Document ${f.source_document_id}`:""}</div></div>):<div className="empty">No facts saved yet.</div>}
+   </div>
+  </section>
+  <p className="muted small" style={{marginTop:22}}>Phase 2 stores structured information and extracts document text. It does not submit applications or generate AI answers yet.</p>
+ </main>;
+}
+

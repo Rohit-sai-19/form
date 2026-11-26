@@ -1,0 +1,49 @@
+﻿  table_name   |     column_name      |        data_type         | is_nullable 
+---------------+----------------------+--------------------------+-------------
+ companies     | id                   | integer                  | NO
+ companies     | name                 | character varying        | NO
+ companies     | website              | character varying        | YES
+ companies     | industry             | character varying        | YES
+ companies     | description          | text                     | YES
+ companies     | stage                | character varying        | YES
+ companies     | country              | character varying        | YES
+ companies     | business_model       | text                     | YES
+ companies     | revenue              | character varying        | YES
+ companies     | funding_raised       | character varying        | YES
+ companies     | extra_data           | json                     | NO
+ companies     | created_at           | timestamp with time zone | NO
+ documents     | id                   | integer                  | NO
+ documents     | filename             | character varying        | NO
+ documents     | original_filename    | character varying        | NO
+ documents     | content_type         | character varying        | YES
+ documents     | storage_path         | character varying        | NO
+ documents     | category             | character varying        | NO
+ documents     | extracted_text       | text                     | YES
+ documents     | created_at           | timestamp with time zone | NO
+ founders      | id                   | integer                  | NO
+ founders      | company_id           | integer                  | NO
+ founders      | full_name            | character varying        | NO
+ founders      | role                 | character varying        | YES
+ founders      | email                | character varying        | YES
+ founders      | bio                  | text                     | YES
+ founders      | linkedin_url         | character varying        | YES
+ profile_facts | id                   | integer                  | NO
+ profile_facts | key                  | character varying        | NO
+ profile_facts | value                | text                     | NO
+ profile_facts | category             | character varying        | NO
+ profile_facts | source               | USER-DEFINED             | NO
+ profile_facts | verified             | boolean                  | NO
+ profile_facts | notes                | text                     | YES
+ profile_facts | created_at           | timestamp with time zone | NO
+ profiles      | id                   | integer                  | NO
+ profiles      | display_name         | character varying        | NO
+ profiles      | full_name            | character varying        | YES
+ profiles      | email                | character varying        | YES
+ profiles      | phone                | character varying        | YES
+ profiles      | location             | character varying        | YES
+ profiles      | professional_summary | text                     | YES
+ profiles      | extra_data           | json                     | NO
+ profiles      | created_at           | timestamp with time zone | NO
+ profiles      | updated_at           | timestamp with time zone | NO
+(45 rows)
+
